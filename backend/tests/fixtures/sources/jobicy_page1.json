@@ -1,0 +1,102 @@
+{
+ "apiVersion": "2.4.1",
+ "documentationUrl": "https://jobi.cy/apidocs",
+ "unifiedEndpoint": "https://jobicy.com/api/jobs",
+ "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed. That’s all! You might be building something amazing, we wish you the best of luck!",
+ "jobCount": 3,
+ "lastUpdate": "2026-12-18T02:31:28+00:00",
+ "nextCursor": null,
+ "hasMore": false,
+ "appliedFilters": {
+  "count": 3,
+  "geo": "argentina,latam",
+  "industry": "engineering"
+ },
+ "jobs": [
+  {
+   "id": 163048,
+   "url": "https://jobicy.com/jobs/163048-senior-salesforce-engineer-resellers-team",
+   "jobSlug": "163048-senior-salesforce-engineer-resellers-team",
+   "jobTitle": "Senior Salesforce Engineer | Resellers Team",
+   "companySlug": "wellhub",
+   "companyName": "Wellhub",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/86f576549fb3-221.webp",
+   "jobIndustry": [
+    "Software Engineering"
+   ],
+   "jobType": [
+    "Part-Time"
+   ],
+   "jobTypeSlugs": [
+    "part-time"
+   ],
+   "jobLevelSlugs": [
+    "senior"
+   ],
+   "jobGeo": "Brazil",
+   "jobLevel": "Senior",
+   "jobExcerpt": "Your wellbeing, our mission. Join a company shaping a healthier world. GET TO KNOW US At Wellhub we're revolutionizing w",
+   "jobDescription": "\n<p><strong>Your wellbeing, our mission. Join a company shaping a healthier world.</strong></p>\n<p><strong>GET TO KNOW US</strong></p>\n<p>At <a href=\"https://jobicy.com/company/wellhub\" rel=\"noopener\" target=\"_blank\">Wellhub</a> we're revolutionizing workplace wellness. Our platform connects employe",
+   "pubDate": "2026-12-18T02:31:28+00:00",
+   "expiryDate": "2027-01-18T23:59:59+00:00"
+  },
+  {
+   "id": 153308,
+   "url": "https://jobicy.com/jobs/153308-chief-technology-officer-3",
+   "jobSlug": "153308-chief-technology-officer-3",
+   "jobTitle": "Chief Technology Officer",
+   "companySlug": "toptal",
+   "companyName": "Toptal",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2025/08/346ce7fb-221.png",
+   "jobIndustry": [
+    "Software Engineering"
+   ],
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobTypeSlugs": [
+    "full-time"
+   ],
+   "jobLevelSlugs": [
+    "director"
+   ],
+   "jobGeo": "LATAM,  Canada,  Europe",
+   "jobLevel": "Director",
+   "jobExcerpt": "About Toptal Toptal is a global network of top talent in business, design, and technology that enables companies to scal",
+   "jobDescription": "<h3>About Toptal</h3>\n<p>Toptal is a global network of top talent in business, design, and technology that enables companies to scale their teams, on-demand. With $200+ million in annual revenue <strong>and team members based around the globe</strong>, Toptal is the <a href=\"https://www.toptal.com/r",
+   "pubDate": "2026-12-18T02:28:42+00:00",
+   "expiryDate": "2027-01-18T23:59:59+00:00"
+  },
+  {
+   "id": 169604,
+   "url": "https://jobicy.com/jobs/169604-bellatrix-spanish-portuguese-br-lyric-translation-reviewer",
+   "jobSlug": "169604-bellatrix-spanish-portuguese-br-lyric-translation-reviewer",
+   "jobTitle": "Bellatrix: Spanish > Portuguese (BR) Lyric Translation Reviewer",
+   "companySlug": "welo-global",
+   "companyName": "Welo Global",
+   "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/06/83c40f94-221.webp",
+   "jobIndustry": [
+    "QA & Testing"
+   ],
+   "jobType": [
+    "Contract"
+   ],
+   "jobTypeSlugs": [
+    "contract"
+   ],
+   "jobLevelSlugs": [],
+   "jobGeo": "Brazil",
+   "jobLevel": "Any",
+   "jobExcerpt": "About the Role: We are seeking bilingual language specialists to evaluate machine-translated song lyrics. The focus is o",
+   "jobDescription": "<p><strong>About the Role: </strong></p>\n<p>We are seeking bilingual language specialists to evaluate machine-translated song lyrics. The focus is on assessing the quality and accuracy of translations from<strong> Spanish to Portuguese (BR)</strong>.</p>\n<h3>Project Details:</h3>\n<ul>\n<li>Job Title:",
+   "pubDate": "2026-12-17T11:40:35+00:00",
+   "expiryDate": "2027-01-16T23:59:59+00:00",
+   "salaryMin": 4,
+   "salaryMax": 4,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "hourly"
+  }
+ ],
+ "statusCode": 200,
+ "success": true
+}

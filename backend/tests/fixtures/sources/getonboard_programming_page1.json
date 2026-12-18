@@ -1,0 +1,269 @@
+{
+ "data": [
+  {
+   "id": "technical-lead-ia-cloud-aws-arquitectura-desarrollo-coyanservices-remote-e325",
+   "type": "job",
+   "attributes": {
+    "title": "Technical Lead IA (Cloud AWS, Arquitectura & Desarrollo)",
+    "description_headline": "Requisitos técnicos y competencias",
+    "description": "<p><strong>Tecnologías obligatorias</strong></p><p>AWS Lambda | AWS Bedrock | Amazon S3 | AWS API Gateway | Serverless | Python | SQL | GitHub Actions</p><p><strong>Cloud y arquitectura</strong></p><ul><li>Conocimientos sólidos en AWS (Bedrock, Lambda, S3, API Gateway)</li><li>Enfoque serverless y e",
+    "projects": "<p>En CoyanServices buscamos un Technical Lead IA para desarrollar soluciones de inteligencia artificial y analítica avanzada en AWS con integración a Azure.</p><p><strong>Objetivo del rol</strong></p><p>Liderar técnicamente el diseño, desarrollo e integración de soluciones de Inteligencia Artificia",
+    "functions_headline": "Responsabilidades",
+    "functions": "<p>Diseñar e implementar arquitecturas cloud orientadas a servicios para productos de IA (microservicios, APIs, event-driven, serverless).</p><p><strong>Liderar el desarrollo de componentes críticos en AWS:</strong></p><ul><li>AWS Lambda (backend serverless)</li><li>AWS Bedrock</li><li>API Gateway (",
+    "benefits_headline": "Entregables esperados y condiciones",
+    "benefits": "<ul><li>Arquitecturas definidas y documentadas (diagramas, patrones, decisiones técnicas)</li><li>APIs y servicios serverless productivos con buenas prácticas</li><li>Integraciones multi-cloud estables (AWS + Azure)</li><li>Estándares de desarrollo, despliegue, observabilidad y seguridad implementad",
+    "desirable_headline": "Tecnologías adicionales deseables",
+    "desirable": "<p>Google Cloud Vertex AI | MLOps | PostgreSQL | MySQL | Terraform | CloudFormation | Azure Foundry | Contenedores</p>",
+    "remote": true,
+    "remote_modality": "remote_local",
+    "remote_zone": null,
+    "countries": [
+     "Remote"
+    ],
+    "lang": "lang_not_specified",
+    "category_name": "Programming",
+    "perks": [],
+    "min_salary": null,
+    "max_salary": null,
+    "published_at": 1797463867,
+    "response_time_in_days": {
+     "min": null,
+     "max": null
+    },
+    "applications_count": 65,
+    "location_regions": {
+     "data": [
+      {
+       "id": 6,
+       "type": "location_region"
+      }
+     ]
+    },
+    "location_tenants": {
+     "data": []
+    },
+    "location_cities": {
+     "data": []
+    },
+    "modality": {
+     "data": {
+      "id": 3,
+      "type": "modality"
+     }
+    },
+    "seniority": {
+     "data": {
+      "id": 4,
+      "type": "seniority"
+     }
+    },
+    "tags": {
+     "data": [
+      {
+       "id": 18,
+       "type": "tag"
+      },
+      {
+       "id": 64,
+       "type": "tag"
+      },
+      {
+       "id": 733,
+       "type": "tag"
+      },
+      {
+       "id": 744,
+       "type": "tag"
+      },
+      {
+       "id": 1204,
+       "type": "tag"
+      },
+      {
+       "id": 8657,
+       "type": "tag"
+      },
+      {
+       "id": 36844,
+       "type": "tag"
+      },
+      {
+       "id": 36986,
+       "type": "tag"
+      },
+      {
+       "id": 37462,
+       "type": "tag"
+      },
+      {
+       "id": 37746,
+       "type": "tag"
+      }
+     ]
+    },
+    "company": {
+     "data": {
+      "id": "coyanservices",
+      "type": "company",
+      "attributes": {
+       "name": "CoyanServices",
+       "description": "Somos una empresa de desarrollo y consultoría tecnológica especializada en nube, datos e inteligencia artificial. Diseñamos y ejecutamos soluciones que modernizan procesos, optimizan operaciones y aceleran la transformación digital de las organizaciones.",
+       "long_description": "<p>Nuestro servicio de desarrollo y consultoría en la nube está diseñado para integrar de forma inteligente IA, potenciando la toma de decisiones, personalización de la experiencia del cliente, eficiencia operativa y ventaja competitiva.</p><h2>¿Cómo lo hacemos?</h2><p>Con Discovery 360 diagnosticam",
+       "projects": "<p>&nbsp;CoyanServices es una empresa tecnológica de alcance global, especializada en <strong>soluciones de datos, analítica e inteligencia artificial en la nube</strong>, que trabaja con clientes de distintos sectores en iniciativas de transformación digital. La compañía promueve una cultura de <st",
+       "benefits": "<ul><li>Freelancer</li></ul>",
+       "web": "https://coyanservices.com/",
+       "twitter": "",
+       "github": "",
+       "facebook": "",
+       "angellist": null,
+       "country": "CL",
+       "response_time_in_days": {
+        "min": 13,
+        "max": 23
+       },
+       "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/17546/Captura_de_pantalla_2025-09-09_162410(2).png"
+      }
+     }
+    }
+   },
+   "links": {
+    "public_url": "https://www.getonbrd.com/jobs/technical-lead-ia-cloud-aws-arquitectura-desarrollo-coyanservices-remote-e325"
+   }
+  },
+  {
+   "id": "senior-full-stack-engineer-cocoon-remote-35a1",
+   "type": "job",
+   "attributes": {
+    "title": "Senior Full-Stack Engineer",
+    "description_headline": "What we're looking for",
+    "description": "<ul><li>7+ years of software-engineering experience, including recent full-stack product development and shipping production software.</li><li>Deep TypeScript and React experience, including architecting and building modern web applications—not just UI components.</li><li>Strong full-stack range, in",
+    "projects": "<p>Cocoon is building a home intelligence and services platform designed to make homeownership simpler, more proactive, while mitigating property risk.</p><p>This is a hands-on role for a product-oriented engineer comfortable working across the stack. Our Principal Engineer owns Cocoon’s broader pla",
+    "functions_headline": "What you'll do",
+    "functions": "<p><em>Full-stack product delivery</em></p><ul><li>Lead development of Cocoon's homeowner, partner, and internal apps, from first prototype to production.</li><li>Own features end to end, from product requirements and architecture through implementation, deployment, monitoring, and iteration.</li><l",
+    "benefits_headline": "Why Join Cocoon",
+    "benefits": "<ul><li>Meaningful equity options and participation in the company's long-term success</li><li>Direct working relationship with Cocoon's Founder &amp; CEO</li><li>Genuine ownership of Cocoon's web, mobile and AI product experiences</li><li>Opportunity to remain deeply hands-on while operating as a s",
+    "desirable_headline": "Nice to have",
+    "desirable": "<ul><li>Computer vision in production, such as photo-based inspection or damage detection</li><li>Experience with AWS, particularly Amazon Bedrock</li><li>Experience in insurance, proptech or home services</li><li>Building or maintaining a design system</li><li>Leading or mentoring a small engineeri",
+    "remote": true,
+    "remote_modality": "remote_local",
+    "remote_zone": null,
+    "countries": [
+     "Remote"
+    ],
+    "lang": "en",
+    "category_name": "Programming",
+    "perks": [],
+    "min_salary": 6700,
+    "max_salary": 8350,
+    "published_at": 1797346661,
+    "response_time_in_days": {
+     "min": null,
+     "max": null
+    },
+    "applications_count": 226,
+    "location_regions": {
+     "data": [
+      {
+       "id": 9,
+       "type": "location_region"
+      },
+      {
+       "id": 6,
+       "type": "location_region"
+      }
+     ]
+    },
+    "location_tenants": {
+     "data": []
+    },
+    "location_cities": {
+     "data": []
+    },
+    "modality": {
+     "data": {
+      "id": 1,
+      "type": "modality"
+     }
+    },
+    "seniority": {
+     "data": {
+      "id": 4,
+      "type": "seniority"
+     }
+    },
+    "tags": {
+     "data": [
+      {
+       "id": 51,
+       "type": "tag"
+      },
+      {
+       "id": 58,
+       "type": "tag"
+      },
+      {
+       "id": 123,
+       "type": "tag"
+      },
+      {
+       "id": 259,
+       "type": "tag"
+      },
+      {
+       "id": 874,
+       "type": "tag"
+      },
+      {
+       "id": 1164,
+       "type": "tag"
+      },
+      {
+       "id": 36838,
+       "type": "tag"
+      },
+      {
+       "id": 38063,
+       "type": "tag"
+      },
+      {
+       "id": 73587,
+       "type": "tag"
+      }
+     ]
+    },
+    "company": {
+     "data": {
+      "id": "cocoon",
+      "type": "company",
+      "attributes": {
+       "name": "Cocoon",
+       "description": "Cocoon is a seed-stage home intelligence and service platform redefining homeownership by making it more proactive, intelligent and easier to manage. ",
+       "long_description": "",
+       "projects": null,
+       "benefits": "<ul><li>Meaningful equity options and participation in the company's long-term success</li><li>Direct working relationship with Cocoon's Founder &amp; CEO</li><li>Genuine ownership of Cocoon's technical architecture and engineering direction</li><li>Opportunity to remain deeply hands-on while operat",
+       "web": "https://https://cocoonhomeservices.com/",
+       "twitter": null,
+       "github": null,
+       "facebook": null,
+       "angellist": null,
+       "country": "US",
+       "response_time_in_days": {
+        "min": 20,
+        "max": 32
+       },
+       "logo": "https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/20578/logo_2__1_.png"
+      }
+     }
+    }
+   },
+   "links": {
+    "public_url": "https://www.getonbrd.com/jobs/senior-full-stack-engineer-cocoon-remote-35a1"
+   }
+  }
+ ],
+ "meta": {
+  "page": 1,
+  "per_page": 100,
+  "total_pages": 1
+ }
+}
