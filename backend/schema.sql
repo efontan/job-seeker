@@ -178,10 +178,10 @@ CREATE TABLE public.settings (
     daily_spend_cap_usd numeric(8,2) DEFAULT 1.00 NOT NULL,
     agent_model character varying(200) DEFAULT 'deepseek/deepseek-v4.1-flash'::character varying NOT NULL,
     triage_model character varying(200) DEFAULT 'typesafe/jev-1.16'::character varying NOT NULL,
-    triage_min_engineering real DEFAULT 0.3 NOT NULL,
+    triage_min_engineering real DEFAULT 0.15 NOT NULL,
     triage_min_eligibility real DEFAULT 0.2 NOT NULL,
     triage_min_company_origin real DEFAULT 0.1 NOT NULL,
-    triage_min_match real DEFAULT 0.15 NOT NULL,
+    triage_min_match real DEFAULT 0.05 NOT NULL,
     triage_pass real DEFAULT 0.6 NOT NULL,
     CONSTRAINT ck_settings_single_row CHECK ((id = 1))
 );

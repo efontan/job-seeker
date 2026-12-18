@@ -64,10 +64,10 @@ def upgrade() -> None:
             -- OpenRouter id of the decision model Triage uses.
             ADD COLUMN triage_model varchar(200) NOT NULL DEFAULT 'typesafe/jev-1.16',
             -- Triage rejects a Job with any probability below its minimum.
-            ADD COLUMN triage_min_engineering real NOT NULL DEFAULT 0.3,
+            ADD COLUMN triage_min_engineering real NOT NULL DEFAULT 0.15,
             ADD COLUMN triage_min_eligibility real NOT NULL DEFAULT 0.2,
             ADD COLUMN triage_min_company_origin real NOT NULL DEFAULT 0.1,
-            ADD COLUMN triage_min_match real NOT NULL DEFAULT 0.15,
+            ADD COLUMN triage_min_match real NOT NULL DEFAULT 0.05,
             -- A Job passes with every probability at or above this; between is borderline.
             ADD COLUMN triage_pass real NOT NULL DEFAULT 0.6;
 
