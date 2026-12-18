@@ -1,0 +1,25 @@
+# Job Seeker
+
+Personal job aggregator: collects software engineering Jobs, triages and evaluates them with AI against the owner's Profile, and notifies matches on Telegram.
+
+## Before working
+
+- **Vocabulary**: [GLOSSARY.md](GLOSSARY.md) is the canonical domain language; name code, tables and UI after its terms.
+- **Scope**: [docs/PRD.md](docs/PRD.md) is the product north star; [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) lists the phases and each phase's key tests.
+- **Decisions**: [docs/adr/](docs/adr/) records the hard-to-reverse choices; read the relevant ADR before changing architecture, and add one when making a new such choice.
+
+## Conventions
+
+- Everything in English: code, comments, docs, UI, commit messages. (The owner may chat in Spanish.)
+- Work in a git worktree on a branch, and land every change through a pull request to `main`. CI (`.github/workflows/ci.yml`) must be green to merge.
+- Tests cover important components and their edge cases, with integration tests against a real Postgres. Leave trivial code untested. Stub every external call: LLM and decision models through the Agent interface, Telegram, and Sources through recorded fixtures.
+
+## Running locally
+
+- Whole app: `cp .env.example .env && docker compose up --build`, then http://localhost:8000.
+- Backend tests need Postgres: `docker compose up -d db`, then `uv run pytest` in `backend/`. The test database `jobseeker_test` is created and migrated automatically; point elsewhere with `TEST_DATABASE_URL`.
+- The host has no Node, so run frontend commands in a `node:24-alpine` container with `frontend/` mounted (CI runs `npm ci && npm run build`).
+
+## Gotchas
+
+- The repository uses SHA-256 git objects. Get a copy with `git clone`, which adopts the remote's format.
