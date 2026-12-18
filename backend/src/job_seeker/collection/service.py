@@ -6,15 +6,15 @@ import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
-from sqlalchemy import exists, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from psycopg.types.json import Jsonb
 
 from job_seeker.collection.engineering_filter import is_engineering_title
+from job_seeker.db import Connection, Database, execute, execute_many, fetch_all, fetch_one
 from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed, JobCollected
 from job_seeker.identity import job_identity, normalize_company
-from job_seeker.models import CollectionRun, Company, Job, Listing, Source
 from job_seeker.sources import FetchedJob, SourceAdapter
 
 logger = logging.getLogger(__name__)
@@ -38,13 +38,13 @@ class SourceStats:
 class CollectionService:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        db: Database,
         client: httpx.AsyncClient,
         adapters: dict[str, SourceAdapter],
         publisher: EventPublisher,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._session_factory = session_factory
+        self._db = db
         self._client = client
         self._adapters = adapters
         self._publisher = publisher
@@ -55,74 +55,107 @@ class CollectionService:
         # Every sighting in this run is stamped with its start time, so anything with
         # an older last_seen_at was not seen by this run.
         started = self._clock()
-        async with self._session_factory() as session:
-            sources = list(await session.scalars(select(Source).where(Source.enabled)))
+        async with self._db.begin() as conn:
+            sources = await fetch_all(
+                conn, "SELECT id, kind, name, config FROM sources WHERE enabled ORDER BY id"
+            )
         logger.info("collection run %s: fetching %d sources", run_id, len(sources))
 
         fetched = await asyncio.gather(*(self._fetch(source) for source in sources))
-        stats = {source.name: SourceStats() for source in sources}
+        stats = {source["name"]: SourceStats() for source in sources}
 
-        async with self._session_factory() as session, session.begin():
+        async with self._db.begin() as conn:
             for source, result in zip(sources, fetched, strict=True):
-                source_stats = stats[source.name]
+                source_stats = stats[source["name"]]
                 if isinstance(result, Exception):
                     source_stats.error = f"{type(result).__name__}: {result}"
                     continue
                 source_stats.fetched = len(result)
                 try:
-                    async with session.begin_nested():
-                        await self._persist(session, source, result, started, source_stats)
-                        if self._adapters[source.kind].complete:
-                            source_stats.gone = await self._mark_gone(session, source, started)
+                    async with conn.begin_nested():  # a savepoint
+                        await self._persist(conn, source["id"], result, started, source_stats)
+                        if self._adapters[source["kind"]].complete:
+                            source_stats.gone = await self._mark_gone(conn, source["id"], started)
                 except Exception as exc:  # one bad Source must not sink the run
-                    logger.exception("collection run %s: source %s failed", run_id, source.name)
-                    stats[source.name] = SourceStats(
+                    logger.exception("collection run %s: source %s failed", run_id, source["name"])
+                    stats[source["name"]] = SourceStats(
                         fetched=len(result), error=f"{type(exc).__name__}: {exc}"
                     )
 
-            await self._close_vanished_jobs(session, started)
+            await self._close_vanished_jobs(conn, started)
             status = _status(list(stats.values()))
-            run = await session.get_one(CollectionRun, run_id)
-            run.status = status
-            run.finished_at = self._clock()
-            run.stats = {name: asdict(s) for name, s in stats.items()}
-            await self._publisher.publish(session, CollectionRunFinished(run_id, status))
+            await execute(
+                conn,
+                """
+                UPDATE collection_runs
+                SET status = :status, finished_at = :finished_at, stats = :stats
+                WHERE id = :run_id
+                """,
+                {
+                    "status": status,
+                    "finished_at": self._clock(),
+                    "stats": Jsonb({name: asdict(s) for name, s in stats.items()}),
+                    "run_id": run_id,
+                },
+            )
+            await self._publisher.publish(conn, CollectionRunFinished(run_id, status))
 
         logger.info("collection run %s finished: %s", run_id, status)
         return status
 
-    async def _fetch(self, source: Source) -> list[FetchedJob] | Exception:
-        adapter = self._adapters.get(source.kind)
+    async def _fetch(self, source: dict[str, Any]) -> list[FetchedJob] | Exception:
+        adapter = self._adapters.get(source["kind"])
         if adapter is None:
-            return LookupError(f"no adapter for source kind {source.kind!r}")
+            return LookupError(f"no adapter for source kind {source['kind']!r}")
         try:
             return await asyncio.wait_for(
-                adapter.fetch(self._client, source.config), SOURCE_TIMEOUT_SECONDS
+                adapter.fetch(self._client, source["config"]), SOURCE_TIMEOUT_SECONDS
             )
         except Exception as exc:
-            logger.warning("source %s fetch failed: %r", source.name, exc)
+            logger.warning("source %s fetch failed: %r", source["name"], exc)
             return exc
 
     async def _persist(
         self,
-        session: AsyncSession,
-        source: Source,
+        conn: Connection,
+        source_id: int,
         fetched: list[FetchedJob],
         now: datetime,
         stats: SourceStats,
     ) -> None:
-        for item in fetched:
-            listing = await session.scalar(
-                select(Listing).where(
-                    Listing.source_id == source.id, Listing.external_id == item.external_id
-                )
+        # What is already known is read up front and written back in batches, so the
+        # number of queries depends on how many Jobs are new, not on how many were fetched.
+        job_by_listing = {
+            row["external_id"]: row["job_id"]
+            for row in await fetch_all(
+                conn,
+                """
+                SELECT external_id, job_id FROM listings
+                WHERE source_id = :source_id AND external_id = ANY(:external_ids)
+                """,
+                {
+                    "source_id": source_id,
+                    "external_ids": [item.external_id for item in fetched],
+                },
             )
-            if listing is not None:
+        }
+        job_by_identity = {
+            row["identity_hash"]: row["id"]
+            for row in await fetch_all(
+                conn,
+                "SELECT id, identity_hash FROM jobs WHERE identity_hash = ANY(:identities)",
+                {"identities": [job_identity(i.company, i.title, i.location) for i in fetched]},
+            )
+        }
+        seen_jobs: set[int] = set()
+        seen_listings: list[FetchedJob] = []
+        new_listings: list[tuple[int, FetchedJob]] = []
+
+        for item in fetched:
+            if item.external_id in job_by_listing:
                 # Known Listing: stays attached to its Job even if the title was edited.
-                listing.last_seen_at, listing.gone_at = now, None
-                listing.url, listing.raw = item.url, item.raw
-                job = await session.get_one(Job, listing.job_id)
-                job.last_seen_at, job.closed_at = now, None
+                seen_jobs.add(job_by_listing[item.external_id])
+                seen_listings.append(item)
                 stats.seen_again += 1
                 continue
 
@@ -131,72 +164,127 @@ class CollectionService:
                 continue
 
             identity = job_identity(item.company, item.title, item.location)
-            job = await session.scalar(select(Job).where(Job.identity_hash == identity))
-            if job is None:
+            job_id = job_by_identity.get(identity)
+            if job_id is None:
                 # The age cutoff only applies to Jobs we don't know yet.
                 if item.posted_at is not None and item.posted_at < now - MAX_JOB_AGE:
                     stats.too_old += 1
                     continue
-                job = Job(
-                    identity_hash=identity,
-                    company_id=await self._company_id(session, item.company),
-                    title=item.title,
-                    location=item.location,
-                    description=item.description,
-                    posted_at=item.posted_at,
-                    first_seen_at=now,
-                    last_seen_at=now,
-                )
-                session.add(job)
-                await session.flush()
-                await self._publisher.publish(session, JobCollected(job.id))
+                job_id = await self._insert_job(conn, identity, item, now)
+                job_by_identity[identity] = job_id
+                await self._publisher.publish(conn, JobCollected(job_id))
                 stats.new_jobs += 1
             else:
-                job.last_seen_at, job.closed_at = now, None
+                seen_jobs.add(job_id)
 
-            session.add(
-                Listing(
-                    job_id=job.id,
-                    source_id=source.id,
-                    external_id=item.external_id,
-                    url=item.url,
-                    raw=item.raw,
-                    first_seen_at=now,
-                    last_seen_at=now,
-                )
-            )
-            await session.flush()
+            new_listings.append((job_id, item))
+            job_by_listing[item.external_id] = job_id
             stats.new_listings += 1
 
-    async def _company_id(self, session: AsyncSession, name: str) -> int:
-        normalized = normalize_company(name)
-        company = await session.scalar(select(Company).where(Company.normalized_name == normalized))
-        if company is None:
-            company = Company(name=name.strip(), normalized_name=normalized)
-            session.add(company)
-            await session.flush()
-        return company.id
+        await execute_many(
+            conn,
+            """
+            INSERT INTO listings
+                (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
+            VALUES (:job_id, :source_id, :external_id, :url, :raw, :now, :now)
+            """,
+            [
+                {"job_id": job_id, **_listing_params(source_id, item, now)}
+                for job_id, item in new_listings
+            ],
+        )
+        # After the inserts: a Source may return the same Listing twice in one fetch.
+        await execute_many(
+            conn,
+            """
+            UPDATE listings SET last_seen_at = :now, gone_at = NULL, url = :url, raw = :raw
+            WHERE source_id = :source_id AND external_id = :external_id
+            """,
+            [_listing_params(source_id, item, now) for item in seen_listings],
+        )
+        await execute(
+            conn,
+            "UPDATE jobs SET last_seen_at = :now, closed_at = NULL WHERE id = ANY(:job_ids)",
+            {"now": now, "job_ids": list(seen_jobs)},
+        )
 
-    async def _mark_gone(self, session: AsyncSession, source: Source, started: datetime) -> int:
-        result = await session.execute(
-            update(Listing)
-            .where(
-                Listing.source_id == source.id,
-                Listing.gone_at.is_(None),
-                Listing.last_seen_at < started,
+    async def _insert_job(
+        self, conn: Connection, identity: str, item: FetchedJob, now: datetime
+    ) -> int:
+        row = await fetch_one(
+            conn,
+            """
+            INSERT INTO jobs (identity_hash, company_id, title, location, description,
+                              posted_at, first_seen_at, last_seen_at)
+            VALUES (:identity, :company_id, :title, :location, :description,
+                    :posted_at, :now, :now)
+            RETURNING id
+            """,
+            {
+                "identity": identity,
+                "company_id": await self._company_id(conn, item.company),
+                "title": item.title,
+                "location": item.location,
+                "description": item.description,
+                "posted_at": item.posted_at,
+                "now": now,
+            },
+        )
+        return row["id"]
+
+    async def _company_id(self, conn: Connection, name: str) -> int:
+        normalized = normalize_company(name)
+        company = await fetch_one(
+            conn,
+            "SELECT id FROM companies WHERE normalized_name = :normalized",
+            {"normalized": normalized},
+        )
+        if company is None:
+            company = await fetch_one(
+                conn,
+                """
+                INSERT INTO companies (name, normalized_name)
+                VALUES (:name, :normalized) RETURNING id
+                """,
+                {"name": name.strip(), "normalized": normalized},
             )
-            .values(gone_at=started)
+        return company["id"]
+
+    async def _mark_gone(self, conn: Connection, source_id: int, started: datetime) -> int:
+        result = await execute(
+            conn,
+            """
+            UPDATE listings SET gone_at = :started
+            WHERE source_id = :source_id AND gone_at IS NULL AND last_seen_at < :started
+            """,
+            {"started": started, "source_id": source_id},
         )
         return result.rowcount
 
-    async def _close_vanished_jobs(self, session: AsyncSession, now: datetime) -> None:
-        live_listing = exists().where(Listing.job_id == Job.id, Listing.gone_at.is_(None))
-        vanished = await session.scalars(
-            select(Job).where(Job.closed_at.is_(None), ~Job.is_manual, ~live_listing)
+    async def _close_vanished_jobs(self, conn: Connection, now: datetime) -> None:
+        vanished = await fetch_all(
+            conn,
+            """
+            UPDATE jobs SET closed_at = :now
+            WHERE closed_at IS NULL AND NOT is_manual AND NOT EXISTS (
+                SELECT FROM listings WHERE listings.job_id = jobs.id AND gone_at IS NULL
+            )
+            RETURNING id
+            """,
+            {"now": now},
         )
         for job in vanished:
-            job.closed_at = now
-            await self._publisher.publish(session, JobClosed(job.id))
+            await self._publisher.publish(conn, JobClosed(job["id"]))
+
+
+def _listing_params(source_id: int, item: FetchedJob, now: datetime) -> dict[str, Any]:
+    return {
+        "source_id": source_id,
+        "external_id": item.external_id,
+        "url": item.url,
+        "raw": Jsonb(item.raw),
+        "now": now,
+    }
 
 
 def _status(stats: list[SourceStats]) -> str:

@@ -9,10 +9,9 @@ first one that needs them (Phase 4).
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from psycopg.types.json import Jsonb
 
-from job_seeker.models import Event
+from job_seeker.db import Connection, execute
 
 NOTIFY_CHANNEL = "events"
 
@@ -41,16 +40,21 @@ class CollectionRunFinished(DomainEvent):
 
 
 class EventPublisher(Protocol):
-    async def publish(self, session: AsyncSession, event: DomainEvent) -> None:
-        """Publish `event` as part of the unit of work in `session`."""
+    async def publish(self, conn: Connection, event: DomainEvent) -> None:
+        """Publish `event` as part of the transaction open on `conn`."""
         ...
 
 
 class OutboxPublisher:
-    async def publish(self, session: AsyncSession, event: DomainEvent) -> None:
-        session.add(Event(type=event.type, payload=asdict(event)))
+    async def publish(self, conn: Connection, event: DomainEvent) -> None:
+        await execute(
+            conn,
+            "INSERT INTO events (type, payload) VALUES (:type, :payload)",
+            {"type": event.type, "payload": Jsonb(asdict(event))},
+        )
         # Delivered by Postgres at commit; wakes consumers without polling delay.
-        await session.execute(
-            text("SELECT pg_notify(:channel, :type)"),
+        await execute(
+            conn,
+            "SELECT pg_notify(:channel, :type)",
             {"channel": NOTIFY_CHANNEL, "type": event.type},
         )

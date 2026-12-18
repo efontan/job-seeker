@@ -4,7 +4,6 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from job_seeker.config import Settings
-from job_seeker.models import Base
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
@@ -13,25 +12,10 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 # Callers (e.g. tests) may pass an explicit URL; otherwise use app settings.
 url = config.get_main_option("sqlalchemy.url") or Settings().database_url
 
-target_metadata = Base.metadata
-
-
-def run_migrations_offline() -> None:
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True)
+# No target_metadata: migrations are written in SQL, not generated from models (ADR 0006).
+engine = create_engine(url)
+with engine.connect() as connection:
+    context.configure(connection=connection)
     with context.begin_transaction():
         context.run_migrations()
-
-
-def run_migrations_online() -> None:
-    engine = create_engine(url)
-    with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
-    engine.dispose()
-
-
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+engine.dispose()

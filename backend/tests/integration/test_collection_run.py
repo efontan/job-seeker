@@ -4,13 +4,11 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_seeker.collection.runs import claim_next_run, request_run
 from job_seeker.collection.service import CollectionService
+from job_seeker.db import Database, execute
 from job_seeker.events import OutboxPublisher
-from job_seeker.models import CollectionRun, Event, Job, Listing, Source
 from job_seeker.sources import FetchedJob
 
 pytestmark = pytest.mark.integration
@@ -52,42 +50,46 @@ class FakeAdapter:
 
 
 class Harness:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
-        self.session_factory = session_factory
+    def __init__(self, db: Database) -> None:
+        self.db = db
         self.adapters: dict[str, FakeAdapter] = {}
         self.now = T0
 
     async def add_source(self, kind: str, complete: bool = True) -> FakeAdapter:
-        async with self.session_factory() as session, session.begin():
-            session.add(Source(kind=kind, name=kind))
+        async with self.db.begin() as conn:
+            await execute(
+                conn, "INSERT INTO sources (kind, name) VALUES (:kind, :kind)", {"kind": kind}
+            )
         self.adapters[kind] = FakeAdapter(kind, complete)
         return self.adapters[kind]
 
-    async def run(self) -> CollectionRun:
-        async with self.session_factory() as session, session.begin():
-            await request_run(session, "manual", self.now)
-            run_id = await claim_next_run(session, self.now)
+    async def run(self) -> Any:
+        async with self.db.begin() as conn:
+            await request_run(conn, "manual", self.now)
+            run_id = await claim_next_run(conn, self.now)
         async with httpx.AsyncClient() as client:
             service = CollectionService(
-                self.session_factory, client, self.adapters, OutboxPublisher(), lambda: self.now
+                self.db, client, self.adapters, OutboxPublisher(), lambda: self.now
             )
             await service.run(run_id)
         self.now += timedelta(days=1)
-        async with self.session_factory() as session:
-            return await session.get_one(CollectionRun, run_id)
+        [run] = await self.rows("SELECT * FROM collection_runs WHERE id = :id", id=run_id)
+        return run
 
-    async def jobs(self) -> list[Job]:
-        async with self.session_factory() as session:
-            return list(await session.scalars(select(Job).order_by(Job.id)))
+    async def rows(self, sql: str, **params: Any) -> list[Any]:
+        async with self.db.begin() as conn:
+            return list(await execute(conn, sql, params))
+
+    async def jobs(self) -> list[Any]:
+        return await self.rows("SELECT * FROM jobs ORDER BY id")
 
     async def event_types(self) -> list[str]:
-        async with self.session_factory() as session:
-            return list(await session.scalars(select(Event.type).order_by(Event.id)))
+        return [event.type for event in await self.rows("SELECT type FROM events ORDER BY id")]
 
 
 @pytest.fixture
-def harness(session_factory: async_sessionmaker[AsyncSession]) -> Harness:
-    return Harness(session_factory)
+def harness(db: Database) -> Harness:
+    return Harness(db)
 
 
 async def test_same_job_on_two_sources_becomes_one_job_with_two_listings(harness) -> None:
@@ -103,8 +105,7 @@ async def test_same_job_on_two_sources_becomes_one_job_with_two_listings(harness
 
     jobs = await harness.jobs()
     assert len(jobs) == 1
-    async with harness.session_factory() as session:
-        listings = list(await session.scalars(select(Listing)))
+    listings = await harness.rows("SELECT external_id FROM listings")
     assert {listing.external_id for listing in listings} == {"a1", "b1"}
     assert run.status == "succeeded"
     assert run.stats["a"]["not_engineering"] == 1
@@ -186,3 +187,28 @@ async def test_age_cutoff_only_applies_to_jobs_not_seen_before(harness) -> None:
     assert run.stats["a"]["seen_again"] == 1
     assert run.stats["b"]["new_listings"] == 1 and run.stats["b"]["too_old"] == 0
     assert len(await harness.jobs()) == 1
+
+
+async def test_a_listing_repeated_in_one_fetch_is_stored_once(harness) -> None:
+    a = await harness.add_source("a")
+    a.result = [item("a1"), item("a1"), item("a2", "Frontend Engineer")]
+
+    run = await harness.run()
+
+    assert run.status == "succeeded"
+    assert (run.stats["a"]["new_listings"], run.stats["a"]["seen_again"]) == (2, 1)
+    assert len(await harness.rows("SELECT id FROM listings")) == 2
+
+
+async def test_a_source_that_cannot_be_stored_does_not_undo_the_others(harness) -> None:
+    a = await harness.add_source("a")
+    b = await harness.add_source("b")
+    a.result = [item("a1", "Data Engineer"), item("a2", "QA Engineer", location="x" * 501)]
+    b.result = [item("b1")]
+
+    run = await harness.run()
+
+    assert run.status == "partial"
+    assert run.stats["a"]["error"] and run.stats["a"]["new_jobs"] == 0
+    assert [job.title for job in await harness.jobs()] == ["Senior Backend Engineer"]
+    assert await harness.event_types() == ["JobCollected", "CollectionRunFinished"]

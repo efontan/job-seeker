@@ -1,13 +1,13 @@
-from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+
+from job_seeker.db import Database
 
 
-async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    async with request.app.state.session_factory() as session:
-        yield session
+def get_database(request: Request) -> Database:
+    return request.app.state.db
 
 
-Session = Annotated[AsyncSession, Depends(get_session)]
+# Endpoints open their own connection, so their transaction commits before they respond.
+Db = Annotated[Database, Depends(get_database)]

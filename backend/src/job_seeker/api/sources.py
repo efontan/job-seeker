@@ -2,11 +2,9 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from job_seeker.api.dependencies import Session
-from job_seeker.models import CollectionRun, Job, Listing, Source
+from job_seeker.api.dependencies import Db
+from job_seeker.db import Connection, execute, fetch_all
 
 router = APIRouter(prefix="/api/sources")
 
@@ -15,47 +13,52 @@ class SourceUpdate(BaseModel):
     enabled: bool
 
 
-async def _last_run(session: AsyncSession, source: Source) -> dict[str, Any] | None:
-    """What the latest finished Collection Run that fetched this Source reported for it."""
-    run = await session.scalar(
-        select(CollectionRun)
-        .where(CollectionRun.finished_at.is_not(None), CollectionRun.stats.has_key(source.name))
-        .order_by(CollectionRun.id.desc())
-        .limit(1)
+async def _read_sources(conn: Connection, source_id: int | None = None) -> list[dict[str, Any]]:
+    """Every Source, or just one, with its open Jobs and what the latest finished
+    Collection Run that fetched it reported for it."""
+    rows = await fetch_all(
+        conn,
+        """
+        SELECT s.id, s.kind, s.name, s.enabled,
+               (SELECT count(DISTINCT j.id)
+                FROM listings l JOIN jobs j ON j.id = l.job_id
+                WHERE l.source_id = s.id AND l.gone_at IS NULL AND j.closed_at IS NULL
+               ) AS open_jobs,
+               run.id AS run_id, run.finished_at, run.stats
+        FROM sources s
+        LEFT JOIN LATERAL (
+            SELECT r.id, r.finished_at, r.stats -> s.name AS stats
+            FROM collection_runs r
+            WHERE r.finished_at IS NOT NULL AND r.stats ? s.name
+            ORDER BY r.id DESC LIMIT 1
+        ) run ON true
+        WHERE CAST(:source_id AS int) IS NULL OR s.id = :source_id
+        ORDER BY s.name
+        """,
+        {"source_id": source_id},
     )
-    if run is None:
-        return None
-    return {"run_id": run.id, "finished_at": run.finished_at, **run.stats[source.name]}
-
-
-async def _source_json(session: AsyncSession, source: Source) -> dict[str, Any]:
-    open_jobs = await session.scalar(
-        select(func.count(Job.id.distinct()))
-        .join(Listing)
-        .where(Listing.source_id == source.id, Listing.gone_at.is_(None), Job.closed_at.is_(None))
-    )
-    return {
-        "id": source.id,
-        "kind": source.kind,
-        "name": source.name,
-        "enabled": source.enabled,
-        "open_jobs": open_jobs,
-        "last_run": await _last_run(session, source),
-    }
+    for row in rows:
+        run = {"run_id": row.pop("run_id"), "finished_at": row.pop("finished_at")}
+        stats = row.pop("stats")
+        row["last_run"] = None if run["run_id"] is None else {**run, **stats}
+    return rows
 
 
 @router.get("")
-async def list_sources(session: Session) -> list[dict[str, Any]]:
-    sources = await session.scalars(select(Source).order_by(Source.name))
-    return [await _source_json(session, source) for source in sources]
+async def list_sources(db: Db) -> list[dict[str, Any]]:
+    async with db.begin() as conn:
+        return await _read_sources(conn)
 
 
 @router.patch("/{source_id}")
-async def update_source(source_id: int, body: SourceUpdate, session: Session) -> dict[str, Any]:
-    async with session.begin():
-        source = await session.get(Source, source_id)
-        if source is None:
-            raise HTTPException(404, "Source not found")
-        source.enabled = body.enabled
-        await session.flush()
-        return await _source_json(session, source)
+async def update_source(source_id: int, body: SourceUpdate, db: Db) -> dict[str, Any]:
+    async with db.begin() as conn:
+        await execute(
+            conn,
+            "UPDATE sources SET enabled = :enabled WHERE id = :source_id",
+            {"enabled": body.enabled, "source_id": source_id},
+        )
+        updated = await _read_sources(conn, source_id)
+    if not updated:
+        raise HTTPException(404, "Source not found")
+    return updated[0]
