@@ -1,0 +1,3 @@
+# Agent and Channels are separate components; capabilities are Agent Skills
+
+The Agent exposes a framework-free interface (ask a question in a conversation, evaluate a Job, research a Company, build the Profile). PydanticAI is an implementation detail hidden inside it. Channels (dashboard chat, Telegram, a future voice Channel) are their own components that only call that interface; the dashboard chat streams answers over WebSocket. Each Agent capability is packaged as an Agent Skill (a SKILL.md with instructions plus the Python tools behind it). We chose this so the LLM SDK can be swapped and new Channels or Skills added without touching the rest, at the cost of a thin extra layer over PydanticAI.

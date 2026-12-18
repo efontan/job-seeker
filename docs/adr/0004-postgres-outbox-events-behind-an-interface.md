@@ -1,0 +1,3 @@
+# Domain events via a Postgres outbox, behind a replaceable interface
+
+The pipeline publishes domain events (e.g. JobEvaluated, CollectionRunFinished) to an events table in Postgres, with LISTEN/NOTIFY to wake consumers; consumers such as the Notifier track their own position so events survive restarts and outages. We chose this over Redis or a message broker to avoid running extra infrastructure on a single home server. Producers and consumers only depend on a small publish/subscribe interface, never on the table or LISTEN/NOTIFY directly, so the transport can be replaced by a broker later without touching them.
