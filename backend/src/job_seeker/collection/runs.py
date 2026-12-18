@@ -4,7 +4,7 @@ worker schedules the daily one and executes whatever is requested."""
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any
 
-from job_seeker.db import Connection, fetch_one
+from job_seeker.db import Connection, execute, fetch_one
 
 RUN_COLUMNS = "id, trigger, status, requested_at, started_at, finished_at, stats"
 
@@ -59,10 +59,10 @@ async def request_run(conn: Connection, trigger: str, now: datetime) -> dict[str
         conn,
         f"""
         INSERT INTO collection_runs (trigger, status, requested_at)
-        VALUES (%s, 'requested', %s)
+        VALUES (:trigger, 'requested', :now)
         RETURNING {RUN_COLUMNS}
         """,
-        (trigger, now),
+        {"trigger": trigger, "now": now},
     )
 
 
@@ -70,25 +70,26 @@ async def claim_next_run(conn: Connection, now: datetime) -> int | None:
     row = await fetch_one(
         conn,
         """
-        UPDATE collection_runs SET status = 'running', started_at = %s
+        UPDATE collection_runs SET status = 'running', started_at = :now
         WHERE id = (
             SELECT id FROM collection_runs WHERE status = 'requested'
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING id
         """,
-        (now,),
+        {"now": now},
     )
     return row and row["id"]
 
 
 async def fail_interrupted_runs(conn: Connection, now: datetime) -> None:
     """Runs left `running` by a worker that died will never finish."""
-    await conn.execute(
+    await execute(
+        conn,
         """
         UPDATE collection_runs
-        SET status = 'failed', finished_at = %s, stats = '{"error": "worker interrupted"}'
+        SET status = 'failed', finished_at = :now, stats = '{"error": "worker interrupted"}'
         WHERE status = 'running'
         """,
-        (now,),
+        {"now": now},
     )

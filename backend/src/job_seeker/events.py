@@ -11,7 +11,7 @@ from typing import Protocol
 
 from psycopg.types.json import Jsonb
 
-from job_seeker.db import Connection
+from job_seeker.db import Connection, execute
 
 NOTIFY_CHANNEL = "events"
 
@@ -47,9 +47,14 @@ class EventPublisher(Protocol):
 
 class OutboxPublisher:
     async def publish(self, conn: Connection, event: DomainEvent) -> None:
-        await conn.execute(
-            "INSERT INTO events (type, payload) VALUES (%s, %s)",
-            (event.type, Jsonb(asdict(event))),
+        await execute(
+            conn,
+            "INSERT INTO events (type, payload) VALUES (:type, :payload)",
+            {"type": event.type, "payload": Jsonb(asdict(event))},
         )
         # Delivered by Postgres at commit; wakes consumers without polling delay.
-        await conn.execute("SELECT pg_notify(%s, %s)", (NOTIFY_CHANNEL, event.type))
+        await execute(
+            conn,
+            "SELECT pg_notify(:channel, :type)",
+            {"channel": NOTIFY_CHANNEL, "type": event.type},
+        )

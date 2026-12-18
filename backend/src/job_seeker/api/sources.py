@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from job_seeker.api.dependencies import Db
-from job_seeker.db import Connection, fetch_all
+from job_seeker.db import Connection, execute, fetch_all
 
 router = APIRouter(prefix="/api/sources")
 
@@ -32,7 +32,7 @@ async def _read_sources(conn: Connection, source_id: int | None = None) -> list[
             WHERE r.finished_at IS NOT NULL AND r.stats ? s.name
             ORDER BY r.id DESC LIMIT 1
         ) run ON true
-        WHERE %(source_id)s::int IS NULL OR s.id = %(source_id)s
+        WHERE CAST(:source_id AS int) IS NULL OR s.id = :source_id
         ORDER BY s.name
         """,
         {"source_id": source_id},
@@ -46,15 +46,17 @@ async def _read_sources(conn: Connection, source_id: int | None = None) -> list[
 
 @router.get("")
 async def list_sources(db: Db) -> list[dict[str, Any]]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         return await _read_sources(conn)
 
 
 @router.patch("/{source_id}")
 async def update_source(source_id: int, body: SourceUpdate, db: Db) -> dict[str, Any]:
-    async with db.connection() as conn:
-        await conn.execute(
-            "UPDATE sources SET enabled = %s WHERE id = %s", (body.enabled, source_id)
+    async with db.begin() as conn:
+        await execute(
+            conn,
+            "UPDATE sources SET enabled = :enabled WHERE id = :source_id",
+            {"enabled": body.enabled, "source_id": source_id},
         )
         updated = await _read_sources(conn, source_id)
     if not updated:

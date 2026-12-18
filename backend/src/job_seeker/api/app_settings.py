@@ -23,7 +23,7 @@ def _settings_json(row: dict[str, Any], request: Request) -> dict[str, Any]:
 
 @router.get("")
 async def read_settings(db: Db, request: Request) -> dict[str, Any]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         row = await fetch_one(conn, "SELECT collection_time FROM settings")
     return _settings_json(row, request)
 
@@ -31,10 +31,10 @@ async def read_settings(db: Db, request: Request) -> dict[str, Any]:
 @router.put("")
 async def save_settings(body: SettingsUpdate, db: Db, request: Request) -> dict[str, Any]:
     """Save the owner's settings; the worker reads them on its next check."""
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         row = await fetch_one(
             conn,
-            "UPDATE settings SET collection_time = %s RETURNING collection_time",
-            (time.fromisoformat(body.collection_time),),
+            "UPDATE settings SET collection_time = :collection_time RETURNING collection_time",
+            {"collection_time": time.fromisoformat(body.collection_time)},
         )
     return _settings_json(row, request)

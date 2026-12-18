@@ -12,7 +12,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from job_seeker.collection.engineering_filter import is_engineering_title
-from job_seeker.db import Connection, Database, fetch_all, fetch_one
+from job_seeker.db import Connection, Database, execute, execute_many, fetch_all, fetch_one
 from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed, JobCollected
 from job_seeker.identity import job_identity, normalize_company
 from job_seeker.sources import FetchedJob, SourceAdapter
@@ -55,7 +55,7 @@ class CollectionService:
         # Every sighting in this run is stamped with its start time, so anything with
         # an older last_seen_at was not seen by this run.
         started = self._clock()
-        async with self._db.connection() as conn:
+        async with self._db.begin() as conn:
             sources = await fetch_all(
                 conn, "SELECT id, kind, name, config FROM sources WHERE enabled ORDER BY id"
             )
@@ -64,7 +64,7 @@ class CollectionService:
         fetched = await asyncio.gather(*(self._fetch(source) for source in sources))
         stats = {source["name"]: SourceStats() for source in sources}
 
-        async with self._db.connection() as conn, conn.transaction():
+        async with self._db.begin() as conn:
             for source, result in zip(sources, fetched, strict=True):
                 source_stats = stats[source["name"]]
                 if isinstance(result, Exception):
@@ -72,7 +72,7 @@ class CollectionService:
                     continue
                 source_stats.fetched = len(result)
                 try:
-                    async with conn.transaction():  # a savepoint
+                    async with conn.begin_nested():  # a savepoint
                         await self._persist(conn, source["id"], result, started, source_stats)
                         if self._adapters[source["kind"]].complete:
                             source_stats.gone = await self._mark_gone(conn, source["id"], started)
@@ -84,17 +84,19 @@ class CollectionService:
 
             await self._close_vanished_jobs(conn, started)
             status = _status(list(stats.values()))
-            await conn.execute(
+            await execute(
+                conn,
                 """
-                UPDATE collection_runs SET status = %s, finished_at = %s, stats = %s
-                WHERE id = %s
+                UPDATE collection_runs
+                SET status = :status, finished_at = :finished_at, stats = :stats
+                WHERE id = :run_id
                 """,
-                (
-                    status,
-                    self._clock(),
-                    Jsonb({name: asdict(s) for name, s in stats.items()}),
-                    run_id,
-                ),
+                {
+                    "status": status,
+                    "finished_at": self._clock(),
+                    "stats": Jsonb({name: asdict(s) for name, s in stats.items()}),
+                    "run_id": run_id,
+                },
             )
             await self._publisher.publish(conn, CollectionRunFinished(run_id, status))
 
@@ -129,17 +131,20 @@ class CollectionService:
                 conn,
                 """
                 SELECT external_id, job_id FROM listings
-                WHERE source_id = %s AND external_id = ANY(%s)
+                WHERE source_id = :source_id AND external_id = ANY(:external_ids)
                 """,
-                (source_id, [item.external_id for item in fetched]),
+                {
+                    "source_id": source_id,
+                    "external_ids": [item.external_id for item in fetched],
+                },
             )
         }
         job_by_identity = {
             row["identity_hash"]: row["id"]
             for row in await fetch_all(
                 conn,
-                "SELECT id, identity_hash FROM jobs WHERE identity_hash = ANY(%s)",
-                ([job_identity(i.company, i.title, i.location) for i in fetched],),
+                "SELECT id, identity_hash FROM jobs WHERE identity_hash = ANY(:identities)",
+                {"identities": [job_identity(i.company, i.title, i.location) for i in fetched]},
             )
         }
         seen_jobs: set[int] = set()
@@ -176,32 +181,31 @@ class CollectionService:
             job_by_listing[item.external_id] = job_id
             stats.new_listings += 1
 
-        async with conn.cursor() as cursor:
-            await cursor.executemany(
-                """
-                INSERT INTO listings
-                    (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                """,
-                [
-                    (job_id, source_id, item.external_id, item.url, Jsonb(item.raw), now, now)
-                    for job_id, item in new_listings
-                ],
-            )
-            # After the inserts: a Source may return the same Listing twice in one fetch.
-            await cursor.executemany(
-                """
-                UPDATE listings SET last_seen_at = %s, gone_at = NULL, url = %s, raw = %s
-                WHERE source_id = %s AND external_id = %s
-                """,
-                [
-                    (now, item.url, Jsonb(item.raw), source_id, item.external_id)
-                    for item in seen_listings
-                ],
-            )
-        await conn.execute(
-            "UPDATE jobs SET last_seen_at = %s, closed_at = NULL WHERE id = ANY(%s)",
-            (now, list(seen_jobs)),
+        await execute_many(
+            conn,
+            """
+            INSERT INTO listings
+                (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
+            VALUES (:job_id, :source_id, :external_id, :url, :raw, :now, :now)
+            """,
+            [
+                {"job_id": job_id, **_listing_params(source_id, item, now)}
+                for job_id, item in new_listings
+            ],
+        )
+        # After the inserts: a Source may return the same Listing twice in one fetch.
+        await execute_many(
+            conn,
+            """
+            UPDATE listings SET last_seen_at = :now, gone_at = NULL, url = :url, raw = :raw
+            WHERE source_id = :source_id AND external_id = :external_id
+            """,
+            [_listing_params(source_id, item, now) for item in seen_listings],
+        )
+        await execute(
+            conn,
+            "UPDATE jobs SET last_seen_at = :now, closed_at = NULL WHERE id = ANY(:job_ids)",
+            {"now": now, "job_ids": list(seen_jobs)},
         )
 
     async def _insert_job(
@@ -212,42 +216,48 @@ class CollectionService:
             """
             INSERT INTO jobs (identity_hash, company_id, title, location, description,
                               posted_at, first_seen_at, last_seen_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (:identity, :company_id, :title, :location, :description,
+                    :posted_at, :now, :now)
             RETURNING id
             """,
-            (
-                identity,
-                await self._company_id(conn, item.company),
-                item.title,
-                item.location,
-                item.description,
-                item.posted_at,
-                now,
-                now,
-            ),
+            {
+                "identity": identity,
+                "company_id": await self._company_id(conn, item.company),
+                "title": item.title,
+                "location": item.location,
+                "description": item.description,
+                "posted_at": item.posted_at,
+                "now": now,
+            },
         )
         return row["id"]
 
     async def _company_id(self, conn: Connection, name: str) -> int:
         normalized = normalize_company(name)
         company = await fetch_one(
-            conn, "SELECT id FROM companies WHERE normalized_name = %s", (normalized,)
+            conn,
+            "SELECT id FROM companies WHERE normalized_name = :normalized",
+            {"normalized": normalized},
         )
         if company is None:
             company = await fetch_one(
                 conn,
-                "INSERT INTO companies (name, normalized_name) VALUES (%s, %s) RETURNING id",
-                (name.strip(), normalized),
+                """
+                INSERT INTO companies (name, normalized_name)
+                VALUES (:name, :normalized) RETURNING id
+                """,
+                {"name": name.strip(), "normalized": normalized},
             )
         return company["id"]
 
     async def _mark_gone(self, conn: Connection, source_id: int, started: datetime) -> int:
-        result = await conn.execute(
+        result = await execute(
+            conn,
             """
-            UPDATE listings SET gone_at = %s
-            WHERE source_id = %s AND gone_at IS NULL AND last_seen_at < %s
+            UPDATE listings SET gone_at = :started
+            WHERE source_id = :source_id AND gone_at IS NULL AND last_seen_at < :started
             """,
-            (started, source_id, started),
+            {"started": started, "source_id": source_id},
         )
         return result.rowcount
 
@@ -255,16 +265,26 @@ class CollectionService:
         vanished = await fetch_all(
             conn,
             """
-            UPDATE jobs SET closed_at = %s
+            UPDATE jobs SET closed_at = :now
             WHERE closed_at IS NULL AND NOT is_manual AND NOT EXISTS (
                 SELECT FROM listings WHERE listings.job_id = jobs.id AND gone_at IS NULL
             )
             RETURNING id
             """,
-            (now,),
+            {"now": now},
         )
         for job in vanished:
             await self._publisher.publish(conn, JobClosed(job["id"]))
+
+
+def _listing_params(source_id: int, item: FetchedJob, now: datetime) -> dict[str, Any]:
+    return {
+        "source_id": source_id,
+        "external_id": item.external_id,
+        "url": item.url,
+        "raw": Jsonb(item.raw),
+        "now": now,
+    }
 
 
 def _status(stats: list[SourceStats]) -> str:

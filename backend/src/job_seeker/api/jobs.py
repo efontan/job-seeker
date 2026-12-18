@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from job_seeker.api.dependencies import Db
 from job_seeker.application_status import ApplicationStatus
-from job_seeker.db import fetch_all, fetch_one
+from job_seeker.db import execute, fetch_all, fetch_one
 
 router = APIRouter(prefix="/api/jobs")
 
@@ -62,28 +62,28 @@ class JobFilters(BaseModel):
             name = f"word_{n}"
             params[name] = f"%{_escape_like(word)}%"
             conditions.append(
-                f"(j.title ILIKE %({name})s OR c.name ILIKE %({name})s"
-                f" OR j.location ILIKE %({name})s OR j.description ILIKE %({name})s)"
+                f"(j.title ILIKE :{name} OR c.name ILIKE :{name}"
+                f" OR j.location ILIKE :{name} OR j.description ILIKE :{name})"
             )
         if self.source_id:
             params["source_ids"] = self.source_id
             conditions.append(
                 "EXISTS (SELECT FROM listings l"
-                " WHERE l.job_id = j.id AND l.source_id = ANY(%(source_ids)s))"
+                " WHERE l.job_id = j.id AND l.source_id = ANY(:source_ids))"
             )
         if self.application_status:
             params["statuses"] = [str(status) for status in self.application_status]
-            conditions.append("coalesce(j.application_status, 'none') = ANY(%(statuses)s)")
+            conditions.append("coalesce(j.application_status, 'none') = ANY(:statuses)")
         if self.closed != "all":
             conditions.append(
                 "j.closed_at IS NULL" if self.closed == "open" else "j.closed_at IS NOT NULL"
             )
         if self.posted_within_days:
             params["posted_since"] = now - timedelta(days=self.posted_within_days)
-            conditions.append("j.posted_at >= %(posted_since)s")
+            conditions.append("j.posted_at >= :posted_since")
         if self.found_within_days:
             params["found_since"] = now - timedelta(days=self.found_within_days)
-            conditions.append("j.first_seen_at >= %(found_since)s")
+            conditions.append("j.first_seen_at >= :found_since")
         return " AND ".join(conditions), params
 
 
@@ -95,7 +95,7 @@ class ApplicationStatusChange(BaseModel):
 @router.get("")
 async def list_jobs(db: Db, filters: Annotated[JobFilters, Query()]) -> dict[str, Any]:
     where, params = filters.where(datetime.now(UTC))
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         count = await fetch_one(
             conn,
             f"""
@@ -115,7 +115,7 @@ async def list_jobs(db: Db, filters: Annotated[JobFilters, Query()]) -> dict[str
                 ) AS position
                 FROM jobs j JOIN companies c ON c.id = j.company_id
                 WHERE {where}
-                ORDER BY position LIMIT %(limit)s OFFSET %(offset)s
+                ORDER BY position LIMIT :limit OFFSET :offset
             )
             SELECT {JOB_COLUMNS}
             FROM page JOIN jobs j ON j.id = page.id JOIN companies c ON c.id = j.company_id
@@ -128,15 +128,15 @@ async def list_jobs(db: Db, filters: Annotated[JobFilters, Query()]) -> dict[str
 
 @router.get("/{job_id}")
 async def read_job(job_id: int, db: Db) -> dict[str, Any]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         job = await fetch_one(
             conn,
             f"""
             SELECT {JOB_COLUMNS}, j.description
             FROM jobs j JOIN companies c ON c.id = j.company_id
-            WHERE j.id = %s
+            WHERE j.id = :job_id
             """,
-            (job_id,),
+            {"job_id": job_id},
         )
     if job is None:
         raise HTTPException(404, "Job not found")
@@ -146,9 +146,10 @@ async def read_job(job_id: int, db: Db) -> dict[str, Any]:
 @router.post("/application-status")
 async def change_application_status(body: ApplicationStatusChange, db: Db) -> dict[str, int]:
     """Set (or clear, with null) the Application Status of one or many Jobs."""
-    async with db.connection() as conn:
-        result = await conn.execute(
-            "UPDATE jobs SET application_status = %s WHERE id = ANY(%s)",
-            (body.application_status, body.job_ids),
+    async with db.begin() as conn:
+        result = await execute(
+            conn,
+            "UPDATE jobs SET application_status = :status WHERE id = ANY(:job_ids)",
+            {"status": body.application_status, "job_ids": body.job_ids},
         )
     return {"updated": result.rowcount}
