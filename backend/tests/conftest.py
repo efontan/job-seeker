@@ -58,6 +58,8 @@ async def serve(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     """A client for `app`, running its startup and shutdown."""
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+        ) as client,
     ):
         yield client
