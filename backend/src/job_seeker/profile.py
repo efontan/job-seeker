@@ -3,12 +3,27 @@
 from typing import Annotated, Any, Literal
 
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from job_seeker.db import Connection, fetch_one
+from job_seeker.db import Connection, fetch_one, is_storable
 
-Text = Annotated[str, StringConstraints(strip_whitespace=True)]
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+def _storable(text: str) -> str:
+    if not is_storable(text):
+        raise ValueError("contains characters that can't be saved")
+    return text
+
+
+# Bounded, since all of it is sent to the model with every request that uses the Profile.
+Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=5000), AfterValidator(_storable)
+]
+Name = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(_storable),
+]
+type Items[Item] = Annotated[list[Item], Field(max_length=100)]
 
 
 class Experience(BaseModel):
@@ -31,29 +46,32 @@ class SpokenLanguage(BaseModel):
 class EligibilityCriteria(BaseModel):
     """Which Jobs the owner can actually take."""
 
-    remote_regions: list[Name] = ["Argentina", "LATAM"]
+    remote_regions: Items[Name] = ["Argentina", "LATAM"]
     hybrid_city: Text = "Buenos Aires (CABA/AMBA)"
-    company_origins: list[Name] = ["United States", "Canada", "LATAM"]
+    company_origins: Items[Name] = ["United States", "Canada", "LATAM"]
 
 
 class Profile(BaseModel):
     """Every field is optional, so a Profile can be saved and completed over time."""
 
+    # Validation errors end up in logs; personal data should not.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     summary: Text = Field("", description="Two to four sentences about the candidate")
     years_of_experience: int | None = Field(None, ge=0, le=70)
     seniority: Literal["junior", "semi_senior", "senior", "staff", "principal"] | None = None
-    work_history: list[Experience] = Field([], description="Most recent first")
-    technologies: list[Technology] = []
-    target_roles: list[Name] = []
-    preferred_domains: list[Name] = Field([], description="Industries or product areas they want")
-    excluded_domains: list[Name] = Field([], description="Industries or product areas they refuse")
+    work_history: Items[Experience] = Field([], description="Most recent first")
+    technologies: Items[Technology] = []
+    target_roles: Items[Name] = []
+    preferred_domains: Items[Name] = Field([], description="Industries or product areas they want")
+    excluded_domains: Items[Name] = Field([], description="Industries or product areas they refuse")
     company_preferences: Text = Field("", description="Preferred Company stage and size")
     salary_expectations: Text = Field("", description="Amount, currency and period")
-    languages: list[SpokenLanguage] = []
+    languages: Items[SpokenLanguage] = []
     work_intensity_tolerance: Literal["low", "moderate", "high", "grind"] | None = Field(
         None, description="The most demanding workplace they would accept"
     )
-    dealbreakers: list[Name] = []
+    dealbreakers: Items[Name] = []
     eligibility: EligibilityCriteria = EligibilityCriteria()
 
 

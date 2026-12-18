@@ -24,15 +24,16 @@ def upgrade() -> None:
             created_at timestamptz NOT NULL DEFAULT now()
         );
 
-        -- One billed call to a model. Only job_seeker.spending writes this table.
+        -- One call to a model. Only job_seeker.spending writes this table.
         CREATE TABLE model_calls (
             id bigserial PRIMARY KEY,
             operation varchar(50) NOT NULL,  -- e.g. draft_profile
             model varchar(200) NOT NULL,
-            input_tokens integer NOT NULL,
-            output_tokens integer NOT NULL,
-            -- Null when the provider reported no cost and none could be estimated.
-            cost_usd numeric(14, 8),
+            -- Null until the model answers.
+            input_tokens integer,
+            output_tokens integer,
+            -- The most it could cost, until the real cost is known.
+            cost_usd numeric(14, 8) NOT NULL,
             created_at timestamptz NOT NULL
         );
         CREATE INDEX ix_model_calls_created_at ON model_calls (created_at);

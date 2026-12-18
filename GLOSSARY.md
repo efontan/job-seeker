@@ -86,7 +86,7 @@ _Avoid_: Stale score
 ### Spending
 
 **Model Call**:
-One billed call to an LLM or decision model, recorded with its cost.
+One call to an LLM or decision model, recorded with its cost. Until the cost is known it counts as the most it could be.
 _Avoid_: Request, completion
 
 **Spend Cap**:

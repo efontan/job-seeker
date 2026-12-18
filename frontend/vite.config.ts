@@ -5,6 +5,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     // In dev, the API runs separately; in production it serves this build.
-    proxy: { "/api": process.env.API_URL ?? "http://localhost:8347" },
+    // The API compares Origin with Host, so the browser's Host must reach it unchanged.
+    proxy: {
+      "/api": { target: process.env.API_URL ?? "http://localhost:8347", changeOrigin: false },
+    },
   },
 });

@@ -12,7 +12,9 @@ from starlette.types import Scope
 
 from job_seeker.agent import Agent, AgentError, AgentNotConfigured
 from job_seeker.agent.openrouter_agent import OpenRouterAgent, openrouter_models
+from job_seeker.agent.prices import OpenRouterPrices
 from job_seeker.api import app_settings, collection_runs, jobs, profile, sources, spending
+from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
 from job_seeker.db import create_database, fetch_one
 from job_seeker.spending import SpendCapReached, SpendLedger
@@ -41,12 +43,16 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
         await db.dispose()
 
     app = FastAPI(title="Job Seeker", lifespan=lifespan)
+    app.add_middleware(
+        BrowserProtection,
+        allowed_hosts=[host.strip() for host in settings.allowed_hosts.split(",") if host.strip()],
+    )
     app.state.settings = settings
     app.state.db = db
     ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
     app.state.ledger = ledger
     app.state.agent = agent or OpenRouterAgent(
-        db, ledger, openrouter_models(settings.openrouter_api_key)
+        db, ledger, openrouter_models(settings.openrouter_api_key), OpenRouterPrices()
     )
 
     @app.exception_handler(SpendCapReached)

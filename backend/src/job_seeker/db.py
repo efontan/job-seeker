@@ -5,6 +5,7 @@ commits on success and rolls back on an exception. Parameters are named, as in `
 Cast them with CAST(:x AS int), since text() misreads `:x::int`.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -26,6 +27,8 @@ def create_database(database_url: str) -> Database:
         # Replace connections broken by a database restart before using them.
         pool_pre_ping=True,
         connect_args={"connect_timeout": 5},
+        # Errors are logged and shown; the data that caused them should not be.
+        hide_parameters=True,
     )
 
 
@@ -50,3 +53,26 @@ async def fetch_all(
     conn: Connection, sql: str, params: Params | None = None
 ) -> list[dict[str, Any]]:
     return [dict(row) for row in (await execute(conn, sql, params)).mappings()]
+
+
+def is_storable(value: Any) -> bool:
+    """Whether Postgres can store `value` (JSON-like data) as text or jsonb. It rejects NUL
+    characters, broken Unicode and non-finite numbers, all of which JSON can carry."""
+    match value:
+        case str():
+            return _is_clean_text(value)
+        case float():
+            return math.isfinite(value)
+        case Mapping():
+            return all(is_storable(key) and is_storable(item) for key, item in value.items())
+        case list() | tuple():
+            return all(is_storable(item) for item in value)
+    return True
+
+
+def _is_clean_text(text: str) -> bool:
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\0" not in text

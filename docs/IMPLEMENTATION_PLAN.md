@@ -56,7 +56,7 @@ Ways of working (every phase):
 
 ## Phase 6 — Agent Skills and Channels
 - Skills as Agent Skills folders: search Jobs (filters + pgvector embeddings), answer about Companies, add Manual Job, change status, trigger Collection Run, build Profile.
-- Dashboard chat Channel over WebSocket with streaming; Profile chat page.
+- Dashboard chat Channel over WebSocket with streaming; Profile chat page. Check the Host and Origin of WebSocket connections too: `BrowserProtection` only covers HTTP.
 - Telegram Ask Channel (owner id only); conversations stored per Channel.
 - Key tests: Skills with a stubbed model (bulk status change, manual Job add); Telegram ignores non-owner messages; WebSocket chat streams a reply end to end.
 - Done when: the same questions work from the dashboard and from Telegram.
@@ -75,6 +75,6 @@ Ways of working (every phase):
 
 ## Phase 9 — Hardening and deployment
 - Backups of Postgres, structured logs, Source health alerts, retries/backoff.
-- Deploy to the Beelink with Coolify: Compose app, secrets, persistent volumes, bind to LAN + Tailscale only.
+- Deploy to the Beelink with Coolify: Compose app, secrets, persistent volumes, bind to LAN + Tailscale only, `ALLOWED_HOSTS` with its names.
 - README for operating it.
 - Done when: the 09:00 run happens on the Beelink and the dashboard is reachable from phone over LAN and Tailscale.

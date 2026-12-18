@@ -113,9 +113,9 @@ CREATE TABLE public.model_calls (
     id bigint NOT NULL,
     operation character varying(50) NOT NULL,
     model character varying(200) NOT NULL,
-    input_tokens integer NOT NULL,
-    output_tokens integer NOT NULL,
-    cost_usd numeric(14,8),
+    input_tokens integer,
+    output_tokens integer,
+    cost_usd numeric(14,8) NOT NULL,
     created_at timestamp with time zone NOT NULL
 );
 

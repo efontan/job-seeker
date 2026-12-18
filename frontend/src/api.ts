@@ -36,6 +36,7 @@ export type SourceStats = {
   fetched: number;
   new_jobs: number;
   seen_again: number;
+  malformed?: number; // absent in runs older than the check
   gone: number;
   error: string | null;
 };

@@ -1,24 +1,29 @@
 """The Agent implemented with PydanticAI over OpenRouter."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
+import httpx2
+from openai import AsyncOpenAI
 from pydantic import SecretStr
 from pydantic_ai import Agent as PydanticAgent
 from pydantic_ai.exceptions import AgentRunError
 from pydantic_ai.models import Model
-from pydantic_ai.models.openrouter import OpenRouterModel
+from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
 from job_seeker.agent.interface import AgentError, AgentNotConfigured
 from job_seeker.agent.metering import MeteredModel
+from job_seeker.agent.prices import PriceLimit
 from job_seeker.db import Database, fetch_one
 from job_seeker.profile import Profile
 from job_seeker.spending import SpendLedger
 
 logger = logging.getLogger(__name__)
 
+BASE_URL = "https://openrouter.ai/api/v1"
 REQUEST_TIMEOUT_SECONDS = 120
+MAX_OUTPUT_TOKENS = 16_000
 
 DRAFT_PROFILE = """\
 You turn what a software engineer writes about themselves into a structured Profile used to
@@ -33,7 +38,9 @@ match them with jobs.
 """
 
 
-def openrouter_models(api_key: SecretStr | None) -> Callable[[str], Model]:
+def openrouter_models(
+    api_key: SecretStr | None, http_client: httpx2.AsyncClient | None = None
+) -> Callable[[str], Model]:
     """Builds the OpenRouter model with a given id."""
     if api_key is None or not api_key.get_secret_value():
 
@@ -42,7 +49,14 @@ def openrouter_models(api_key: SecretStr | None) -> Callable[[str], Model]:
 
         return not_configured
 
-    provider = OpenRouterProvider(api_key=api_key)
+    # The client's own retries would be calls the spend ledger never hears about.
+    client = AsyncOpenAI(
+        api_key=api_key.get_secret_value(),
+        base_url=BASE_URL,
+        max_retries=0,
+        http_client=http_client,
+    )
+    provider = OpenRouterProvider(openai_client=client)
     return lambda model_id: OpenRouterModel(model_id, provider=provider)
 
 
@@ -52,10 +66,12 @@ class OpenRouterAgent:
         db: Database,
         ledger: SpendLedger,
         build_model: Callable[[str], Model],
+        price_limit: Callable[[str], Awaitable[PriceLimit]],
     ) -> None:
         self._db = db
         self._ledger = ledger
         self._build_model = build_model
+        self._price_limit = price_limit
 
     async def draft_profile(self, text: str, current: Profile) -> Profile:
         prompt = (
@@ -68,15 +84,30 @@ class OpenRouterAgent:
     ) -> Output:
         async with self._db.begin() as conn:
             model_id = (await fetch_one(conn, "SELECT agent_model FROM settings"))["agent_model"]
-        model = MeteredModel(self._build_model(model_id), self._ledger, operation)
+        model = self._build_model(model_id)
+        limit = await self._price_limit(model_id)
+        settings = OpenRouterModelSettings(
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            max_tokens=MAX_OUTPUT_TOKENS,
+            openrouter_provider={
+                # Prompts carry the owner's CV: only providers that don't store or train on them.
+                "data_collection": "deny",
+                # Per million tokens. Keeps the bill within what the ledger reserved.
+                "max_price": {
+                    "prompt": float(limit.prompt * 1_000_000),
+                    "completion": float(limit.completion * 1_000_000),
+                },
+            },
+        )
         agent = PydanticAgent(
-            model,
+            MeteredModel(model, self._ledger, operation, limit, MAX_OUTPUT_TOKENS),
             output_type=output_type,
             instructions=instructions,
-            model_settings={"timeout": REQUEST_TIMEOUT_SECONDS},
+            model_settings=settings,
         )
         try:
             return (await agent.run(prompt)).output
         except AgentRunError as exc:
-            logger.exception("agent operation %s failed", operation)
+            # Without the traceback, whose causes can quote the prompt or the answer.
+            logger.error("agent operation %s failed: %s", operation, type(exc).__name__)
             raise AgentError(f"The model {model_id} failed: {exc}") from exc
