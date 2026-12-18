@@ -1,11 +1,13 @@
 """Database models. Names follow GLOSSARY.md."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     String,
@@ -42,8 +44,24 @@ class Source(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class ApplicationStatus(StrEnum):
+    SAVED = "saved"
+    APPLIED = "applied"
+    INTERVIEWING = "interviewing"
+    OFFER = "offer"
+    REJECTED = "rejected"
+    DISMISSED = "dismissed"
+
+
 class Job(Base):
     __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "application_status IN "
+            "('saved', 'applied', 'interviewing', 'offer', 'rejected', 'dismissed')",
+            name="ck_jobs_application_status",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     identity_hash: Mapped[str] = mapped_column(String(64), unique=True)
@@ -56,6 +74,8 @@ class Job(Base):
     last_seen_at: Mapped[datetime]
     closed_at: Mapped[datetime | None]
     is_manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # An ApplicationStatus value, or None while the owner has done nothing with the Job.
+    application_status: Mapped[str | None] = mapped_column(String(20))
 
     company: Mapped[Company] = relationship()
     listings: Mapped[list[Listing]] = relationship(back_populates="job")
@@ -77,6 +97,7 @@ class Listing(Base):
     gone_at: Mapped[datetime | None]
 
     job: Mapped[Job] = relationship(back_populates="listings")
+    source: Mapped[Source] = relationship()
 
 
 class CollectionRun(Base):
