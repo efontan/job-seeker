@@ -1,7 +1,7 @@
 """Protection from other websites open in the owner's browser (ADR 0005).
 
-The app has no login, so being able to reach it is all it takes to use it. A web page the
-owner visits runs inside their network and must not be able to use that.
+A web page the owner visits runs inside their network, and must not be able to use the app
+from there.
 """
 
 import ipaddress
