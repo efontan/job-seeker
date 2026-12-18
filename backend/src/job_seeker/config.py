@@ -1,4 +1,3 @@
-from datetime import time
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,8 +10,7 @@ class Settings(BaseSettings):
     # Built React app served by the API; absent in local backend-only runs.
     frontend_dist: Path = Path("/app/frontend/dist")
 
-    # Daily Collection Run.
+    # Timezone of the daily Collection Run. Its time is set in the dashboard.
     collection_timezone: str = "America/Argentina/Buenos_Aires"
-    collection_time: time = time(9, 0)
     # How often the worker checks for due or requested runs.
     worker_poll_seconds: float = 15.0

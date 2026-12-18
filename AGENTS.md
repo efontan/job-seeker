@@ -16,7 +16,7 @@ Personal job aggregator: collects software engineering Jobs, triages and evaluat
 
 ## Running locally
 
-- Whole app: `cp .env.example .env && docker compose up --build`, then http://localhost:8000.
+- Whole app: `cp .env.example .env && docker compose up --build`, then http://localhost:8347.
 - Backend tests need Postgres: `docker compose up -d db`, then `uv run pytest` in `backend/`. The test database `jobseeker_test` is created and migrated automatically; point elsewhere with `TEST_DATABASE_URL`.
 - The host has no Node, so run frontend commands in a `node:24-alpine` container with `frontend/` mounted (CI runs `npm ci && npm run build`).
 
