@@ -1,35 +1,31 @@
 import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from fastapi import FastAPI
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from job_seeker.db import create_engine, create_session_factory
+from job_seeker.db import Database, create_database
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql+psycopg://jobseeker:jobseeker@localhost:5432/jobseeker_test",
+    "postgresql://jobseeker:jobseeker@localhost:5432/jobseeker_test",
 )
 TABLES = "companies, sources, jobs, listings, collection_runs, events"
 
 
 def _ensure_database_exists(url: str) -> None:
-    parsed = make_url(url)
-    admin = parsed.set(drivername="postgresql", database="postgres")
-    conninfo = admin.render_as_string(hide_password=False)
-    with psycopg.connect(conninfo, autocommit=True) as conn:
-        exists = conn.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (parsed.database,)
-        ).fetchone()
-        if not exists:
-            conn.execute(f'CREATE DATABASE "{parsed.database}"')
+    name = conninfo_to_dict(url)["dbname"]
+    with psycopg.connect(make_conninfo(url, dbname="postgres"), autocommit=True) as conn:
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            conn.execute(f'CREATE DATABASE "{name}"')
 
 
 @pytest.fixture(scope="session")
@@ -43,11 +39,20 @@ def database_url() -> str:
 
 
 @pytest.fixture
-async def session_factory(database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Session factory on an emptied database (seeded Sources included)."""
-    engine = create_engine(database_url)
-    async with engine.begin() as conn:
-        await conn.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
-        await conn.execute(text("UPDATE settings SET collection_time = '09:00'"))
-    yield create_session_factory(engine)
-    await engine.dispose()
+async def db(database_url: str) -> AsyncIterator[Database]:
+    """The test database, emptied (seeded Sources included)."""
+    async with create_database(database_url) as db:
+        async with db.connection() as conn:
+            await conn.execute(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
+            await conn.execute("UPDATE settings SET collection_time = '09:00'")
+        yield db
+
+
+@asynccontextmanager
+async def serve(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """A client for `app`, running its startup and shutdown."""
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        yield client

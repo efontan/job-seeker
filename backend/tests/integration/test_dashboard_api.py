@@ -4,11 +4,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from psycopg.types.json import Jsonb
 
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
-from job_seeker.models import CollectionRun, Company, Job, Listing, Source
+from job_seeker.db import fetch_one
 from job_seeker.worker.__main__ import tick
+from tests.conftest import serve
 
 pytestmark = pytest.mark.integration
 
@@ -16,52 +18,71 @@ NOW = datetime.now(UTC)
 
 
 @pytest.fixture
-async def client(session_factory, database_url) -> AsyncIterator[httpx.AsyncClient]:
+async def client(db, database_url) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(Settings(database_url=database_url, frontend_dist=Path("/nonexistent")))
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with serve(app) as client:
         yield client
 
 
 @pytest.fixture
-async def jobs(session_factory) -> dict[str, int]:
+async def jobs(db) -> dict[str, int]:
     """Four Jobs over two Sources; returns their ids by title."""
-
-    def job(title: str, company: Company, sources: list[Source], days_ago: int, **extra) -> Job:
-        seen = NOW - timedelta(days=days_ago)
-        return Job(
-            identity_hash=title,
-            title=title,
-            company=company,
-            location="Remote (LATAM)",
-            first_seen_at=seen,
-            last_seen_at=seen,
-            listings=[
-                Listing(
-                    source=source,
-                    external_id=title,
-                    url=f"https://example.com/{title}",
-                    raw={},
-                    first_seen_at=seen,
-                    last_seen_at=seen,
-                )
-                for source in sources
-            ],
-            **{"posted_at": seen, **extra},
-        )
-
-    acme = Company(name="Acme", normalized_name="acme")
-    globex = Company(name="Globex", normalized_name="globex")
-    alpha, beta = Source(kind="alpha", name="Alpha"), Source(kind="beta", name="Beta")
     rows = [
-        job("Backend Engineer", acme, [alpha, beta], 1, description="We use 100% Python"),
-        job("Frontend Engineer", acme, [alpha], 5, application_status="saved"),
-        job("Data Engineer", globex, [beta], 10, application_status="dismissed", posted_at=None),
-        job("SRE", globex, [beta], 20, closed_at=NOW),
+        # title, Company, Sources, days since found, other columns
+        ("Backend Engineer", "Acme", ["Alpha", "Beta"], 1, {"description": "We use 100% Python"}),
+        ("Frontend Engineer", "Acme", ["Alpha"], 5, {"application_status": "saved"}),
+        (
+            "Data Engineer",
+            "Globex",
+            ["Beta"],
+            10,
+            {"application_status": "dismissed", "posted_at": None},
+        ),
+        ("SRE", "Globex", ["Beta"], 20, {"closed_at": NOW}),
     ]
-    async with session_factory() as session, session.begin():
-        session.add_all(rows)
-    return {row.title: row.id for row in rows}
+    ids = {}
+    async with db.connection() as conn:
+        await conn.execute("INSERT INTO sources (kind, name) VALUES ('a', 'Alpha'), ('b', 'Beta')")
+        await conn.execute(
+            "INSERT INTO companies (name, normalized_name)"
+            " VALUES ('Acme', 'acme'), ('Globex', 'globex')"
+        )
+        for title, company, sources, days_ago, extra in rows:
+            seen = NOW - timedelta(days=days_ago)
+            job = {
+                "title": title,
+                "company": company,
+                "seen": seen,
+                "posted_at": seen,
+                "description": "",
+                "closed_at": None,
+                "application_status": None,
+                **extra,
+            }
+            row = await fetch_one(
+                conn,
+                """
+                INSERT INTO jobs (identity_hash, company_id, title, location, description,
+                                  posted_at, first_seen_at, last_seen_at, closed_at,
+                                  application_status)
+                SELECT %(title)s, id, %(title)s, 'Remote (LATAM)', %(description)s,
+                       %(posted_at)s, %(seen)s, %(seen)s, %(closed_at)s, %(application_status)s
+                FROM companies WHERE name = %(company)s
+                RETURNING id
+                """,
+                job,
+            )
+            ids[title] = row["id"]
+            await conn.execute(
+                """
+                INSERT INTO listings (job_id, source_id, external_id, url, raw,
+                                      first_seen_at, last_seen_at)
+                SELECT %s, id, %s, 'https://example.com', '{}', %s, %s
+                FROM sources WHERE name = ANY(%s) ORDER BY name
+                """,
+                (ids[title], title, seen, seen, sources),
+            )
+    return ids
 
 
 @pytest.mark.parametrize(
@@ -142,17 +163,17 @@ async def test_bulk_application_status_change(client, jobs) -> None:
     assert (await statuses())["SRE"] == "applied"
 
 
-async def test_source_health_comes_from_the_last_run_that_fetched_it(
-    client, jobs, session_factory
-) -> None:
-    async with session_factory() as session, session.begin():
+async def test_source_health_comes_from_the_last_run_that_fetched_it(client, jobs, db) -> None:
+    async with db.connection() as conn:
         for stats in (
             {"Alpha": {"fetched": 3, "error": None}, "Beta": {"fetched": 0, "error": "boom"}},
             {"Alpha": {"fetched": 4, "error": None}},  # Beta was disabled
             {"error": "worker interrupted"},
         ):
-            session.add(
-                CollectionRun(trigger="manual", status="partial", finished_at=NOW, stats=stats)
+            await conn.execute(
+                "INSERT INTO collection_runs (trigger, status, finished_at, stats)"
+                " VALUES ('manual', 'partial', %s, %s)",
+                (NOW, Jsonb(stats)),
             )
 
     alpha, beta = (await client.get("/api/sources")).json()
@@ -166,7 +187,7 @@ async def test_source_health_comes_from_the_last_run_that_fetched_it(
     assert [s["enabled"] for s in (await client.get("/api/sources")).json()] == [True, False]
 
 
-async def test_the_worker_follows_the_saved_collection_time(client, session_factory) -> None:
+async def test_the_worker_follows_the_saved_collection_time(client, db) -> None:
     class FakeService:
         def __init__(self) -> None:
             self.runs: list[int] = []
@@ -182,11 +203,11 @@ async def test_the_worker_follows_the_saved_collection_time(client, session_fact
 
     saved = await client.put("/api/settings", json={"collection_time": "23:59"})
     assert saved.json()["collection_time"] == "23:59"
-    await tick(settings, session_factory, service)
+    await tick(settings, db, service)
     assert service.runs == []
 
     await client.put("/api/settings", json={"collection_time": "00:00"})
-    await tick(settings, session_factory, service)
+    await tick(settings, db, service)
     assert len(service.runs) == 1
 
     assert (await client.put("/api/settings", json={"collection_time": "25:00"})).status_code == 422
@@ -198,9 +219,7 @@ async def test_frontend_routes_load_the_app_but_unknown_api_paths_do_not(
 ) -> None:
     (tmp_path / "index.html").write_text("the app")
     app = create_app(Settings(database_url=database_url, frontend_dist=tmp_path))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with serve(app) as client:
         assert (await client.get("/jobs/12")).text == "the app"
         assert (await client.get("/api/nope")).status_code == 404
         assert (await client.get("/assets/missing.js")).status_code == 404

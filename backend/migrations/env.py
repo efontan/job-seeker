@@ -1,37 +1,22 @@
+"""Runs the migrations. Alembic needs SQLAlchemy to connect; nothing else here uses it."""
+
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, make_url
 
 from job_seeker.config import Settings
-from job_seeker.models import Base
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 # Callers (e.g. tests) may pass an explicit URL; otherwise use app settings.
-url = config.get_main_option("sqlalchemy.url") or Settings().database_url
+url = make_url(config.get_main_option("sqlalchemy.url") or Settings().database_url)
 
-target_metadata = Base.metadata
-
-
-def run_migrations_offline() -> None:
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True)
+engine = create_engine(url.set(drivername="postgresql+psycopg"))
+with engine.connect() as connection:
+    context.configure(connection=connection)
     with context.begin_transaction():
         context.run_migrations()
-
-
-def run_migrations_online() -> None:
-    engine = create_engine(url)
-    with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
-    engine.dispose()
-
-
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+engine.dispose()

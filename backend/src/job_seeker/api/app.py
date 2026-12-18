@@ -1,18 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import psycopg
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
 from job_seeker.api import app_settings, collection_runs, jobs, sources
 from job_seeker.config import Settings
-from job_seeker.db import create_engine, create_session_factory
+from job_seeker.db import create_database, fetch_one
 
 
 class FrontendFiles(StaticFiles):
@@ -30,30 +29,32 @@ class FrontendFiles(StaticFiles):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    engine = create_engine(settings.database_url)
+    db = create_database(settings.database_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        await engine.dispose()
+        async with db:
+            yield
 
     app = FastAPI(title="Job Seeker", lifespan=lifespan)
     app.state.settings = settings
-    app.state.session_factory = create_session_factory(engine)
+    app.state.db = db
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
         try:
-            async with engine.connect() as conn:
-                schema_version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
-                pgvector = await conn.scalar(
-                    text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+            async with db.connection(timeout=3) as conn:
+                versions = await fetch_one(
+                    conn,
+                    """
+                    SELECT (SELECT version_num FROM alembic_version) AS schema_version,
+                           (SELECT extversion FROM pg_extension WHERE extname = 'vector')
+                               AS pgvector
+                    """,
                 )
-        except SQLAlchemyError:
+        except psycopg.Error:
             return JSONResponse({"status": "unavailable"}, status_code=503)
-        return JSONResponse(
-            {"status": "ok", "schema_version": schema_version, "pgvector": pgvector}
-        )
+        return JSONResponse({"status": "ok", **versions})
 
     app.include_router(jobs.router)
     app.include_router(sources.router)

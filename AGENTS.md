@@ -12,6 +12,7 @@ Personal job aggregator: collects software engineering Jobs, triages and evaluat
 
 - Everything in English: code, comments, docs, UI, commit messages. (The owner may chat in Spanish.)
 - Work in a git worktree on a branch, and land every change through a pull request to `main`. CI (`.github/workflows/ci.yml`) must be green to merge.
+- Plain SQL through `job_seeker.db`, no ORM or query builder ([ADR 0006](docs/adr/0006-plain-sql-instead-of-an-orm.md)). Pass values as parameters, never inside the SQL text, and prefer one query over a query per row. Migrations are SQL in `op.execute`; the schema is whatever they add up to.
 - Tests cover important components and their edge cases, with integration tests against a real Postgres. Leave trivial code untested. Stub every external call: LLM and decision models through the Agent interface, Telegram, and Sources through recorded fixtures.
 
 ## Running locally

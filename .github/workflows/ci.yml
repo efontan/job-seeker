@@ -34,7 +34,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
         env:
-          TEST_DATABASE_URL: postgresql+psycopg://jobseeker:jobseeker@localhost:5432/jobseeker_test
+          TEST_DATABASE_URL: postgresql://jobseeker:jobseeker@localhost:5432/jobseeker_test
 
   frontend:
     runs-on: ubuntu-latest

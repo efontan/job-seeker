@@ -2,13 +2,11 @@
 worker schedules the daily one and executes whatever is requested."""
 
 from datetime import datetime, time, timedelta, tzinfo
+from typing import Any
 
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from job_seeker.db import Connection, fetch_one
 
-from job_seeker.models import CollectionRun
-
-ACTIVE = ("requested", "running")
+RUN_COLUMNS = "id, trigger, status, requested_at, started_at, finished_at, stats"
 
 
 def next_scheduled_run(
@@ -32,49 +30,65 @@ def next_scheduled_run(
     return due
 
 
-async def last_run_requested_at(
-    session: AsyncSession, trigger: str | None = None
-) -> datetime | None:
-    query = select(func.max(CollectionRun.requested_at))
-    if trigger is not None:
-        query = query.where(CollectionRun.trigger == trigger)
-    return await session.scalar(query)
+async def last_runs_requested_at(conn: Connection) -> tuple[datetime | None, datetime | None]:
+    """When the last run was requested, and when the last scheduled one was."""
+    row = await fetch_one(
+        conn,
+        """
+        SELECT max(requested_at) AS any_run,
+               max(requested_at) FILTER (WHERE trigger = 'schedule') AS scheduled_run
+        FROM collection_runs
+        """,
+    )
+    return row["any_run"], row["scheduled_run"]
 
 
-async def request_run(session: AsyncSession, trigger: str, now: datetime) -> CollectionRun:
+async def request_run(conn: Connection, trigger: str, now: datetime) -> dict[str, Any]:
     """Request a run, or return the one already requested or running."""
-    active = await session.scalar(
-        select(CollectionRun).where(CollectionRun.status.in_(ACTIVE)).order_by(CollectionRun.id)
+    active = await fetch_one(
+        conn,
+        f"""
+        SELECT {RUN_COLUMNS} FROM collection_runs
+        WHERE status IN ('requested', 'running')
+        ORDER BY id LIMIT 1
+        """,
     )
     if active is not None:
         return active
-    run = CollectionRun(trigger=trigger, status="requested", requested_at=now)
-    session.add(run)
-    await session.flush()
-    return run
-
-
-async def claim_next_run(session: AsyncSession, now: datetime) -> int | None:
-    next_requested = (
-        select(CollectionRun.id)
-        .where(CollectionRun.status == "requested")
-        .order_by(CollectionRun.id)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-        .scalar_subquery()
-    )
-    return await session.scalar(
-        update(CollectionRun)
-        .where(CollectionRun.id == next_requested)
-        .values(status="running", started_at=now)
-        .returning(CollectionRun.id)
+    return await fetch_one(
+        conn,
+        f"""
+        INSERT INTO collection_runs (trigger, status, requested_at)
+        VALUES (%s, 'requested', %s)
+        RETURNING {RUN_COLUMNS}
+        """,
+        (trigger, now),
     )
 
 
-async def fail_interrupted_runs(session: AsyncSession, now: datetime) -> None:
+async def claim_next_run(conn: Connection, now: datetime) -> int | None:
+    row = await fetch_one(
+        conn,
+        """
+        UPDATE collection_runs SET status = 'running', started_at = %s
+        WHERE id = (
+            SELECT id FROM collection_runs WHERE status = 'requested'
+            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id
+        """,
+        (now,),
+    )
+    return row and row["id"]
+
+
+async def fail_interrupted_runs(conn: Connection, now: datetime) -> None:
     """Runs left `running` by a worker that died will never finish."""
-    await session.execute(
-        update(CollectionRun)
-        .where(CollectionRun.status == "running")
-        .values(status="failed", finished_at=now, stats={"error": "worker interrupted"})
+    await conn.execute(
+        """
+        UPDATE collection_runs
+        SET status = 'failed', finished_at = %s, stats = '{"error": "worker interrupted"}'
+        WHERE status = 'running'
+        """,
+        (now,),
     )
