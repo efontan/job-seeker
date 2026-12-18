@@ -12,6 +12,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from job_seeker.collection.engineering_filter import is_engineering_title
+from job_seeker.collection.validation import problem_with
 from job_seeker.db import Connection, Database, execute, execute_many, fetch_all, fetch_one
 from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed, JobCollected
 from job_seeker.identity import job_identity, normalize_company
@@ -26,6 +27,7 @@ SOURCE_TIMEOUT_SECONDS = 600
 @dataclass
 class SourceStats:
     fetched: int = 0
+    malformed: int = 0
     not_engineering: int = 0
     too_old: int = 0
     new_jobs: int = 0
@@ -123,6 +125,7 @@ class CollectionService:
         now: datetime,
         stats: SourceStats,
     ) -> None:
+        fetched = self._without_malformed(fetched, source_id, stats)
         # What is already known is read up front and written back in batches, so the
         # number of queries depends on how many Jobs are new, not on how many were fetched.
         job_by_listing = {
@@ -207,6 +210,20 @@ class CollectionService:
             "UPDATE jobs SET last_seen_at = :now, closed_at = NULL WHERE id = ANY(:job_ids)",
             {"now": now, "job_ids": list(seen_jobs)},
         )
+
+    def _without_malformed(
+        self, fetched: list[FetchedJob], source_id: int, stats: SourceStats
+    ) -> list[FetchedJob]:
+        sound = []
+        for item in fetched:
+            if problem := problem_with(item):
+                logger.warning(
+                    "source %s: skipped Job %.200r: %s", source_id, item.external_id, problem
+                )
+                stats.malformed += 1
+            else:
+                sound.append(item)
+        return sound
 
     async def _insert_job(
         self, conn: Connection, identity: str, item: FetchedJob, now: datetime

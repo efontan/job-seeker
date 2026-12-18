@@ -21,6 +21,7 @@ services:
     image: job-seeker:local
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     ports:
       - "${API_PORT:-8347}:8000"
     depends_on:

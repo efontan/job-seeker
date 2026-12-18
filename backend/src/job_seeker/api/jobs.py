@@ -3,11 +3,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from job_seeker.api.dependencies import Db
 from job_seeker.application_status import ApplicationStatus
-from job_seeker.db import execute, fetch_all, fetch_one
+from job_seeker.db import execute, fetch_all, fetch_one, is_storable
 
 router = APIRouter(prefix="/api/jobs")
 
@@ -41,7 +41,7 @@ def _escape_like(text: str) -> str:
 
 
 class JobFilters(BaseModel):
-    q: str = ""
+    q: str = Field("", max_length=200)
     source_id: list[int] = []
     # "none" selects Jobs without an Application Status.
     application_status: list[ApplicationStatus | Literal["none"]] = []
@@ -50,7 +50,14 @@ class JobFilters(BaseModel):
     found_within_days: int | None = Field(None, ge=1, le=3650)
     sort: Literal["found", "posted", "company", "title"] = "found"
     limit: int = Field(50, ge=1, le=200)
-    offset: int = Field(0, ge=0)
+    offset: int = Field(0, ge=0, le=1_000_000)
+
+    @field_validator("q")
+    @classmethod
+    def _searchable(cls, q: str) -> str:
+        if not is_storable(q):
+            raise ValueError("contains characters that can't be searched")
+        return q
 
     def where(self, now: datetime) -> tuple[str, dict[str, Any]]:
         """A WHERE condition over jobs j and companies c, and its parameters. Values only

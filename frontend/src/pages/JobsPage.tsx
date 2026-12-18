@@ -255,6 +255,7 @@ function SearchBox({ value, commit }: { value: string; commit: (value: string) =
   return (
     <input
       type="search"
+      maxLength={200}
       aria-label="Search Jobs"
       placeholder="Search title, Company, location or description"
       value={text}

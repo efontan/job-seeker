@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -200,7 +200,39 @@ async def test_a_listing_repeated_in_one_fetch_is_stored_once(harness) -> None:
     assert len(await harness.rows("SELECT id FROM listings")) == 2
 
 
-async def test_a_source_that_cannot_be_stored_does_not_undo_the_others(harness) -> None:
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        {"description": "NUL \0 character"},
+        {"description": "broken \ud800 Unicode"},
+        {"raw": {"nested": [{"deep": "NUL \0"}]}},
+        {"raw": {"number": float("nan")}},
+        {"title": "Engineer " + "x" * 500},
+        {"company": "\ufb03" * 200},  # one character that normalizes to three
+        {"url": "javascript:alert(1)"},
+        {"url": "http://[broken"},
+    ],
+)
+async def test_a_malformed_job_is_skipped_without_losing_the_rest(harness, hostile) -> None:
+    a = await harness.add_source("a")
+    a.result = [
+        item("a1", "Data Engineer"),
+        replace(item("bad", "Security Engineer"), **hostile),
+        item("a2", "QA Engineer"),
+    ]
+
+    run = await harness.run()
+
+    assert run.status == "succeeded"
+    assert run.stats["a"]["malformed"] == 1
+    assert [job.title for job in await harness.jobs()] == ["Data Engineer", "QA Engineer"]
+
+
+async def test_a_source_that_cannot_be_stored_does_not_undo_the_others(
+    harness, monkeypatch
+) -> None:
+    # Whatever validation does not foresee still only fails its own Source.
+    monkeypatch.setattr("job_seeker.collection.service.problem_with", lambda item: None)
     a = await harness.add_source("a")
     b = await harness.add_source("b")
     a.result = [item("a1", "Data Engineer"), item("a2", "QA Engineer", location="x" * 501)]
