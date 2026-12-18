@@ -192,3 +192,24 @@ async def test_collection_runs_never_close_or_fetch_manual_jobs(client, db) -> N
     async with db.begin() as conn:
         await execute(conn, "UPDATE sources SET enabled = true")
     assert list((await harness.run()).stats) == ["a"]
+
+
+async def test_different_jobs_under_one_url_stay_apart(client, agent, web) -> None:
+    first = (await add(client, url=URL, text=TEXT)).json()
+    agent.heading = HEADING.model_copy(update={"title": "Data Engineer"})
+    second = (await add(client, url=URL, text="Data Engineer at Acme")).json()
+    assert second["created"] is True and second["id"] != first["id"]
+    job = (await client.get(f"/api/jobs/{second['id']}")).json()
+    assert [listing["url"] for listing in job["listings"]] == [URL]
+
+    # Some sites keep the Job in the fragment.
+    agent.heading = HEADING.model_copy(update={"title": "SRE"})
+    web.pages[f"{URL}#/sre"] = web.pages[URL] = httpx.Response(200, html="<body>SRE at Acme")
+    third = (await add(client, url=f"{URL}#/sre")).json()
+    assert third["created"] is True
+
+
+async def test_a_page_in_an_unknown_encoding_asks_for_the_text(client, web) -> None:
+    headers = {"Content-Type": "text/html; charset=utf8mb4"}
+    web.pages[URL] = httpx.Response(200, content=b"<body>Job", headers=headers)
+    assert (await add(client, url=URL)).status_code == 422

@@ -28,9 +28,9 @@ class TriageProbabilities(BaseModel):
     eligibility: Probability = Field(
         description="Can someone living where the candidate lives take this job? Yes if it is "
         "remote and open to one of the candidate's accepted regions or to anywhere, if it is "
-        "remote and names no restriction, or if it is in the candidate's hybrid city. No if it "
-        "must be done on site elsewhere or is limited to other countries, even ones in an "
-        "accepted region (only Brazil, for a candidate in Argentina)."
+        "remote and names no restriction, or if it is hybrid in the candidate's hybrid city. "
+        "No if it must be done on site or hybrid elsewhere, or is limited to other countries, "
+        "even ones in an accepted region (only Brazil, for a candidate in Argentina)."
     )
     company_origin: Probability = Field(
         description="Is the company from one of the candidate's accepted company origins?"
@@ -72,7 +72,7 @@ class Evaluation(BaseModel):
     facts: JobFacts
     location_eligible: bool = Field(
         description="Whether the candidate can take this Job from where they live: remote and "
-        "open to one of their accepted regions (or to anywhere), or hybrid or on-site in "
+        "open to one of their accepted regions (or to anywhere), or hybrid in "
         "their hybrid city. A remote Job that names no restriction is open to them. One "
         "limited to other countries is not, even if those are in an accepted region: a Job "
         "only for Brazil is not open to a candidate in Argentina"

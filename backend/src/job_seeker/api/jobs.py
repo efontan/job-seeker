@@ -34,7 +34,7 @@ ELIGIBILITY = """
          WHEN t.outcome = 'rejected' THEN 'triage_rejected'
          ELSE 'pending' END
 """
-OUTDATED = "e.profile_version_id < (SELECT max(id) FROM profile_versions)"
+EVALUATION_OUTDATED = "e.profile_version_id < (SELECT max(id) FROM profile_versions)"
 
 JOB_COLUMNS = f"""
     j.id, j.title, j.location, j.posted_at, j.first_seen_at, j.closed_at, j.is_manual,
@@ -44,7 +44,7 @@ JOB_COLUMNS = f"""
     CASE WHEN e.job_id IS NOT NULL THEN jsonb_build_object(
         'match_score', e.match_score,
         'origin_unknown', e.origin_unknown,
-        'outdated', {OUTDATED},
+        'outdated', {EVALUATION_OUTDATED},
         'rationale', e.rationale,
         'facts', e.facts,
         'model', e.model,
@@ -135,7 +135,7 @@ class JobFilters(BaseModel):
             params["min_match_score"] = self.min_match_score
             conditions.append("e.match_score >= :min_match_score")
         if self.outdated:
-            conditions.append(OUTDATED)
+            conditions.append(EVALUATION_OUTDATED)
         if self.closed != "all":
             conditions.append(
                 "j.closed_at IS NULL" if self.closed == "open" else "j.closed_at IS NOT NULL"

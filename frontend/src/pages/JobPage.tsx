@@ -33,7 +33,7 @@ export function JobPage() {
     queryKey: ["job", id],
     queryFn: () => api.job(id),
     // Until the worker gets to it.
-    refetchInterval: (query) => (query.state.data?.eligibility === "pending" ? 5_000 : false),
+    refetchInterval: (query) => (query.state.data && isWaiting(query.state.data) ? 5_000 : false),
   });
   const description = useMemo(() => sanitize(job.data?.description ?? ""), [job.data?.description]);
 
@@ -53,7 +53,7 @@ export function JobPage() {
               <h2>Application Status</h2>
               <StatusSelect job={job.data} />
               {job.data.evaluation && <Facts facts={job.data.evaluation.facts} />}
-              {job.data.triage && <TriageResult triage={job.data.triage} />}
+              {job.data.triage && <TriageResult triage={job.data.triage} evaluated={job.data.evaluation !== null} />}
               <h2>Listings</h2>
               {job.data.listings.length === 0 && <p className="muted">Added without a URL.</p>}
               <ul className="listings">
@@ -99,6 +99,13 @@ export function JobPage() {
   );
 }
 
+/** Whether the worker will get to this Job. */
+const isWaiting = (job: JobDetail) =>
+  job.eligibility === "pending" &&
+  !job.closed_at &&
+  job.application_status !== "dismissed" &&
+  job.application_status !== "rejected";
+
 function Assessment({ job }: { job: JobDetail }) {
   return (
     <section className="assessment" aria-label="Evaluation">
@@ -115,7 +122,9 @@ function Assessment({ job }: { job: JobDetail }) {
         <p className="muted">
           {job.eligibility === "triage_rejected"
             ? "One of its Triage probabilities is below the limits in Settings."
-            : "It is evaluated in the background, once you have saved a Profile."}
+            : isWaiting(job)
+              ? "Waiting for Evaluation. It needs a saved Profile, an OpenRouter key, and room under today's spend cap."
+              : "Closed, Dismissed and Rejected Jobs are not evaluated."}
         </p>
       )}
       {job.assessment_error && (
@@ -161,10 +170,11 @@ function Facts({ facts }: { facts: JobFacts }) {
   );
 }
 
-function TriageResult({ triage }: { triage: Triage }) {
+function TriageResult({ triage, evaluated }: { triage: Triage; evaluated: boolean }) {
   return (
     <>
-      <h2>Triage: {triage.outcome}</h2>
+      {/* Once evaluated, the Evaluation is what counts. */}
+      <h2>Triage{!evaluated && `: ${triage.outcome}`}</h2>
       <dl>
         <dt>Engineering role</dt>
         <dd>{formatPercent(triage.engineering)}</dd>

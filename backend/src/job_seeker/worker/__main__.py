@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from job_seeker.agent.openrouter_agent import create_agent
-from job_seeker.assessment.service import AssessmentService
+from job_seeker.assessment.service import AssessmentService, retry_now
 from job_seeker.collection.runs import (
     claim_next_run,
     fail_interrupted_runs,
@@ -23,7 +23,7 @@ from job_seeker.collection.runs import (
 from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
 from job_seeker.db import Database, create_database, fetch_one
-from job_seeker.events import OutboxPublisher, wake_on_events
+from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher, wake_on_events
 from job_seeker.sources import default_adapters
 from job_seeker.spending import SpendLedger
 
@@ -81,9 +81,12 @@ async def run(settings: Settings) -> None:
     db = create_database(settings.database_url)
     async with db.begin() as conn:
         await fail_interrupted_runs(conn, _now())
+        await retry_now(conn)  # the API key may be new
     ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
     agent = create_agent(db, ledger, settings.openrouter_api_key)
-    assessments = AssessmentService(db, agent, OutboxPublisher())
+    assessments = AssessmentService(
+        db, agent, OutboxPublisher(), OutboxConsumer(db, "triage", JobCollected)
+    )
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         service = CollectionService(db, client, default_adapters(), OutboxPublisher())

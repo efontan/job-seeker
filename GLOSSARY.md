@@ -19,7 +19,7 @@ One sighting of a Job on a specific Source, with that Source's URL. A Job has on
 _Avoid_: Posting, link
 
 **Source**:
-A place Jobs are collected from: a job board, an aggregator, or a single company's careers page.
+A place Jobs are collected from: a job board, an aggregator, or a single company's careers page. The Listings of Jobs added by hand belong to a Source of their own, "Added by hand", which is never collected from.
 _Avoid_: Provider, feed, site
 
 **Aggregator**:

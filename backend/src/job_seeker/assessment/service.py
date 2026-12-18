@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from job_seeker.agent.interface import Agent, AgentNotConfigured
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
 from job_seeker.db import Connection, Database, execute, fetch_all, fetch_one
-from job_seeker.events import EventPublisher, JobCollected, JobEvaluated, OutboxConsumer
+from job_seeker.events import EventConsumer, EventPublisher, JobCollected, JobEvaluated
 from job_seeker.profile import Profile, current_version
 from job_seeker.spending import SpendCapReached
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 CONCURRENT_JOBS = 5
 FIRST_RETRY = timedelta(minutes=1)
-LAST_RETRY = timedelta(hours=6)
+LAST_RETRY = timedelta(hours=1)
 
 # Jobs (as j) worth spending on: those the owner could still apply to.
 ASSESSABLE = """
@@ -32,7 +32,7 @@ ASSESSABLE = """
 """
 # Assessable Jobs whose latest decision was made against an older Profile Version, with the
 # step that decides them again. Those still pending get the current Profile anyway.
-OUTDATED = f"""
+OUTDATED_JOBS = f"""
     SELECT j.id AS job_id,
            CASE WHEN e.job_id IS NULL THEN 'triage' ELSE 'evaluation' END AS step
     FROM jobs j
@@ -51,7 +51,7 @@ async def count_assessments(conn: Connection) -> dict[str, int]:
         f"""
         SELECT (SELECT count(*) FROM pending_assessments p JOIN jobs j ON j.id = p.job_id
                 WHERE {ASSESSABLE}) AS pending,
-               (SELECT count(*) FROM ({OUTDATED}) o
+               (SELECT count(*) FROM ({OUTDATED_JOBS}) o
                 WHERE o.job_id NOT IN (SELECT job_id FROM pending_assessments)) AS outdated
         """,
     )
@@ -62,7 +62,7 @@ async def queue_outdated(conn: Connection) -> int:
     result = await execute(
         conn,
         f"""
-        INSERT INTO pending_assessments (job_id, step) {OUTDATED}
+        INSERT INTO pending_assessments (job_id, step) {OUTDATED_JOBS}
         ON CONFLICT (job_id) DO UPDATE
         SET step = excluded.step, requested_at = excluded.requested_at,
             attempts = 0, not_before = excluded.not_before, error = NULL
@@ -71,30 +71,32 @@ async def queue_outdated(conn: Connection) -> int:
     return result.rowcount
 
 
+async def retry_now(conn: Connection) -> None:
+    """End the waits of Jobs that failed, when what made them fail may have changed."""
+    await execute(conn, "UPDATE pending_assessments SET attempts = 0, not_before = 'epoch'")
+
+
 class AssessmentService:
     def __init__(
         self,
         db: Database,
         agent: Agent,
         publisher: EventPublisher,
+        collected: EventConsumer[JobCollected],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._db = db
         self._agent = agent
         self._publisher = publisher
         self._clock = clock
-        self._collected = OutboxConsumer(db, "triage", JobCollected)
-
-    async def reevaluate_outdated(self) -> int:
-        async with self._db.begin() as conn:
-            return await queue_outdated(conn)
+        self._collected = collected
 
     async def run_pending(self) -> None:
         """Assess every Job that is due, until none is left or model work has to stop."""
-        await self._collected.consume(_queue_collected)
         async with self._db.begin() as conn:
             await _queue_newly_passed(conn)
         while True:
+            await self._collected.consume(_queue_collected)
             async with self._db.begin() as conn:
                 version = await current_version(conn)
                 if version is None:  # nothing to measure Jobs against yet

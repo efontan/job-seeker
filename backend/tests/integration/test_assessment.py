@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -6,9 +7,9 @@ import pytest
 
 from job_seeker.agent import AgentError, AgentNotConfigured
 from job_seeker.assessment.models import Evaluation, JobContent, JobFacts, TriageProbabilities
-from job_seeker.assessment.service import AssessmentService
+from job_seeker.assessment.service import AssessmentService, queue_outdated, retry_now
 from job_seeker.db import Database, execute, fetch_all, fetch_one
-from job_seeker.events import JobCollected, OutboxPublisher
+from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher
 from job_seeker.profile import Profile, save_profile
 from job_seeker.spending import SpendCapReached, Spending
 
@@ -57,7 +58,13 @@ class Pipeline:
         self.db = db
         self.agent = StubAgent()
         self.now = datetime.now(UTC)
-        self.service = AssessmentService(db, self.agent, OutboxPublisher(), lambda: self.now)
+        self.service = AssessmentService(
+            db,
+            self.agent,
+            OutboxPublisher(),
+            OutboxConsumer(db, "triage", JobCollected),
+            lambda: self.now,
+        )
 
     async def collect(self, title: str, **columns: Any) -> int:
         async with self.db.begin() as conn:
@@ -90,6 +97,10 @@ class Pipeline:
     async def evaluated(self) -> list[int]:
         rows = await self.rows("SELECT job_id FROM evaluations ORDER BY job_id")
         return [row["job_id"] for row in rows]
+
+    async def reevaluate(self) -> int:
+        async with self.db.begin() as conn:
+            return await queue_outdated(conn)
 
     async def execute(self, sql: str) -> None:
         async with self.db.begin() as conn:
@@ -219,7 +230,7 @@ async def test_re_evaluate_covers_what_an_older_profile_decided(pipeline) -> Non
     await pipeline.execute(
         "UPDATE jobs SET application_status='rejected' WHERE title='Turned down'"
     )
-    assert await pipeline.service.reevaluate_outdated() == 0  # nothing is outdated
+    assert await pipeline.reevaluate() == 0  # nothing is outdated
 
     version = await pipeline.save_profile(target_roles=["Platform"])
     pipeline.agent.calls.clear()
@@ -227,7 +238,7 @@ async def test_re_evaluate_covers_what_an_older_profile_decided(pipeline) -> Non
     await pipeline.service.run_pending()
     assert pipeline.agent.calls == []  # only the owner asks for it
 
-    assert await pipeline.service.reevaluate_outdated() == 2
+    assert await pipeline.reevaluate() == 2
     await pipeline.service.run_pending()
     assert sorted(pipeline.agent.calls) == [
         ("evaluate", "Evaluated"),
@@ -243,13 +254,13 @@ async def test_a_re_evaluation_asked_for_meanwhile_is_not_lost(pipeline) -> None
     job_id = await pipeline.collect("Backend Engineer")
     await pipeline.service.run_pending()
     await pipeline.save_profile(target_roles=["Platform"])
-    await pipeline.service.reevaluate_outdated()
+    await pipeline.reevaluate()
     evaluate = pipeline.agent.evaluate
 
     async def evaluate_while_the_owner_edits(job, profile):
         pipeline.agent.evaluate = evaluate
         latest = await pipeline.save_profile(target_roles=["Data"])
-        await pipeline.service.reevaluate_outdated()
+        await pipeline.reevaluate()
         seen.append(latest)
         return await evaluate(job, profile)
 
@@ -274,8 +285,6 @@ async def test_lower_thresholds_send_rejected_jobs_to_evaluation(pipeline) -> No
 
 async def test_a_consumer_never_skips_an_event_committed_late(pipeline) -> None:
     """Two producers at once: the one that published first must not commit last."""
-    import asyncio
-
     first = await pipeline.collect("First")
     await pipeline.service.run_pending()
     async with pipeline.db.begin() as slow:
@@ -288,3 +297,31 @@ async def test_a_consumer_never_skips_an_event_committed_late(pipeline) -> None:
     assert len(types) == 3
     await pipeline.service.run_pending()
     assert await other in await pipeline.evaluated()
+
+
+async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) -> None:
+    for n in range(12):
+        await pipeline.collect(f"Job {n}")
+    triage = pipeline.agent.triage
+
+    async def triage_while_the_owner_adds_a_job(job, profile):
+        pipeline.agent.triage = triage
+        job_id = await pipeline.collect("Manual")
+        await pipeline.execute(f"UPDATE jobs SET is_manual = true WHERE id = {job_id}")
+        return await triage(job, profile)
+
+    pipeline.agent.triage = triage_while_the_owner_adds_a_job
+    await pipeline.service.run_pending()
+    titles = [title for step, title in pipeline.agent.calls if step == "evaluate"]
+    assert titles.index("Manual") < 5
+
+
+async def test_retry_now_ends_every_wait(pipeline) -> None:
+    job_id = await pipeline.collect("Failing")
+    pipeline.agent.triages = {"Failing": AgentError("No such model")}
+    await pipeline.service.run_pending()
+    pipeline.agent.triages = {}
+    async with pipeline.db.begin() as conn:
+        await retry_now(conn)
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == [job_id]

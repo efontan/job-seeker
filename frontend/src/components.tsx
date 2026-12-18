@@ -38,7 +38,7 @@ export function useAssessments() {
   return useQuery({
     queryKey: ["assessments"],
     queryFn: api.assessments,
-    refetchInterval: (query) => (query.state.data?.pending ? 10_000 : false),
+    refetchInterval: (query) => (query.state.data?.pending ? 10_000 : 30_000),
   });
 }
 

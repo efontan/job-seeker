@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from job_seeker.api.dependencies import Db
+from job_seeker.assessment.service import retry_now
 from job_seeker.db import fetch_one
 
 router = APIRouter(prefix="/api/settings")
@@ -81,4 +82,6 @@ async def save_settings(body: SettingsUpdate, db: Db, request: Request) -> dict[
             """,
             body.model_dump(),
         )
+        if body.agent_model or body.triage_model:
+            await retry_now(conn)
     return _settings_json(row, request)

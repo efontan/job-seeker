@@ -55,7 +55,14 @@ class PageReader:
         try:
             async with asyncio.timeout(2 * PAGE_TIMEOUT_SECONDS):
                 page = await self._download(url)
-        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, ValueError) as exc:
+        except (
+            httpx.HTTPError,
+            httpx.InvalidURL,
+            TimeoutError,
+            OSError,
+            ValueError,
+            LookupError,
+        ) as exc:
             raise UnreadableJob(
                 "This page could not be read. Paste the Job's description instead."
             ) from exc
@@ -130,8 +137,11 @@ async def add_manual_job(
 ) -> tuple[int, bool]:
     """The id of the Job, and whether it is new. A Job Identity already known gains a Listing
     instead. Pasted text wins over the page: the owner pastes it when the page is no good."""
-    url = urldefrag(url).url if url else None
     if url is not None:
+        page, fragment = urldefrag(url)
+        if "/" not in fragment:  # a place in the page, not a page of its own
+            url = page
+    if url is not None and not text:
         async with db.begin() as conn:
             known = await fetch_one(
                 conn, "SELECT job_id FROM listings WHERE url = :url LIMIT 1", {"url": url}
@@ -217,8 +227,8 @@ async def _add_listing(conn: Connection, job_id: int, url: str, now: datetime) -
         {
             "job_id": job_id,
             "source_id": source["id"],
-            # URLs can be longer than an external id.
-            "external_id": hashlib.sha256(url.encode()).hexdigest(),
+            # With the Job, since a careers page can list several under one URL.
+            "external_id": hashlib.sha256(f"{job_id} {url}".encode()).hexdigest(),
             "url": url,
             "now": now,
         },
