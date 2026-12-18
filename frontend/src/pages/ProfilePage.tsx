@@ -139,7 +139,7 @@ function ProfileFields(props: { profile: Profile; change: (part: Partial<Profile
   return (
     <>
       <section>
-        <h2>Experience</h2>
+        <h2>About you</h2>
         <label>
           Summary
           <textarea
@@ -169,18 +169,25 @@ function ProfileFields(props: { profile: Profile; change: (part: Partial<Profile
             change={(seniority) => change({ seniority })}
           />
         </div>
-        <h3>Work history</h3>
+      </section>
+      <section>
+        <h2>Experience</h2>
+        <p className="muted">Add one entry for each company you have worked at.</p>
         <Rows
           items={profile.work_history}
           change={(work_history) => change({ work_history })}
           blank={{ company: "", title: "", period: "", description: "" }}
-          add="Add position"
+          add="Add company"
           render={(item, update, remove) => (
-            <div className="experience">
+            <div className="experience" role="group" aria-label={item.company || "New company"}>
+              <div className="heading">
+                <h3>{item.company || "New company"}</h3>
+                {remove}
+              </div>
               <div className="fields">
                 <label>
                   Company
-                  <input required value={item.company} onChange={(e) => update({ company: e.target.value })} />
+                  <input required autoFocus={!item.company} value={item.company} onChange={(e) => update({ company: e.target.value })} />
                 </label>
                 <label>
                   Title
@@ -188,17 +195,19 @@ function ProfileFields(props: { profile: Profile; change: (part: Partial<Profile
                 </label>
                 <label>
                   Period
-                  <input value={item.period} onChange={(e) => update({ period: e.target.value })} />
+                  <input placeholder="2021 - present" value={item.period} onChange={(e) => update({ period: e.target.value })} />
                 </label>
               </div>
               <label>
-                Description
-                <textarea rows={3} value={item.description} onChange={(e) => update({ description: e.target.value })} />
+                What you did and with which technologies
+                <textarea rows={4} value={item.description} onChange={(e) => update({ description: e.target.value })} />
               </label>
-              {remove}
             </div>
           )}
         />
+      </section>
+      <section>
+        <h2>Skills</h2>
         <h3>Technologies</h3>
         <NamedLevels
           items={profile.technologies.map(({ name, proficiency }) => ({ name, level: proficiency }))}

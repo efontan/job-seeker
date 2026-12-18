@@ -114,6 +114,7 @@ dd { margin: 0; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
 .profile .row { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 8px; }
 .profile .experience { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.profile .experience .heading { align-items: center; margin: 0; }
 .profile button { justify-self: start; }
 .draft { padding: 16px; background: var(--panel); border-radius: 8px; }
 .savebar {

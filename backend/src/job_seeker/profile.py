@@ -28,7 +28,7 @@ type Items[Item] = Annotated[list[Item], Field(max_length=100)]
 
 class Experience(BaseModel):
     company: Name
-    title: Name
+    title: Name = Field(description="If they held several there, the latest one")
     period: Text = Field("", description='As written, e.g. "2021 - present"')
     description: Text = Field("", description="What they did and with which technologies")
 
@@ -60,7 +60,9 @@ class Profile(BaseModel):
     summary: Text = Field("", description="Two to four sentences about the candidate")
     years_of_experience: int | None = Field(None, ge=0, le=70)
     seniority: Literal["junior", "semi_senior", "senior", "staff", "principal"] | None = None
-    work_history: Items[Experience] = Field([], description="Most recent first")
+    work_history: Items[Experience] = Field(
+        [], description="One entry per company, most recent first"
+    )
     technologies: Items[Technology] = []
     target_roles: Items[Name] = []
     preferred_domains: Items[Name] = Field([], description="Industries or product areas they want")
