@@ -75,6 +75,6 @@ Ways of working (every phase):
 
 ## Phase 9 — Hardening and deployment
 - Backups of Postgres, structured logs, Source health alerts, retries/backoff.
-- Deploy to the Beelink with Coolify: Compose app, secrets, persistent volumes, bind to LAN + Tailscale only, `ALLOWED_HOSTS` with its names.
+- Deploy to the home server with Coolify: Compose app, secrets, persistent volumes, bind to LAN + Tailscale only, `ALLOWED_HOSTS` with its names.
 - README for operating it.
-- Done when: the 09:00 run happens on the Beelink and the dashboard is reachable from phone over LAN and Tailscale.
+- Done when: the 09:00 run happens on the home server and the dashboard is reachable from phone over LAN and Tailscale.

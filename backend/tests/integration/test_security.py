@@ -16,7 +16,7 @@ async def client(db, database_url):
     settings = Settings(
         database_url=database_url,
         frontend_dist=Path("/nonexistent"),
-        allowed_hosts="beelink, Beelink.tail1234.ts.net",
+        allowed_hosts="homeserver, Homeserver.tail1234.ts.net",
     )
     async with serve(create_app(settings)) as client:
         yield client
@@ -28,10 +28,10 @@ async def client(db, database_url):
         ("localhost:8347", 200),
         ("192.168.1.20:8347", 200),
         ("[::1]:8347", 200),
-        ("beelink:8347", 200),
-        ("beelink.tail1234.ts.net", 200),
+        ("homeserver:8347", 200),
+        ("homeserver.tail1234.ts.net", 200),
         ("evil.example", 400),
-        ("beelink.evil.example", 400),
+        ("homeserver.evil.example", 400),
         ("192.168.1.20.evil.example", 400),
         ("[broken", 400),
         ("", 400),
@@ -45,14 +45,14 @@ async def test_only_known_host_names_are_answered(client, host, status) -> None:
     ("origin", "status"),
     [
         (None, 202),  # not a browser
-        ("http://beelink:8347", 202),
+        ("http://homeserver:8347", 202),
         ("https://evil.example", 403),
-        ("http://beelink:9999", 403),  # another app on the same server
+        ("http://homeserver:9999", 403),  # another app on the same server
         ("null", 403),  # sandboxed frames
     ],
 )
 async def test_other_origins_cannot_make_changes(client, origin, status) -> None:
-    headers = {"Host": "beelink:8347"} | ({"Origin": origin} if origin else {})
+    headers = {"Host": "homeserver:8347"} | ({"Origin": origin} if origin else {})
 
     assert (await client.post("/api/collection-runs", headers=headers)).status_code == status
     runs = (await client.get("/api/collection-runs")).json()
