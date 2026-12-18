@@ -2,9 +2,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.integration
 
@@ -21,7 +25,8 @@ async def test_health_reads_migrated_database(database_url: str) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["schema_version"] == "0001"
+    head = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini"))).get_current_head()
+    assert body["schema_version"] == head
     assert body["pgvector"]
 
 

@@ -6,9 +6,11 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.168.3",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.1.10",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.58.0",
 ]
 
@@ -18,7 +20,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
@@ -30,6 +31,10 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+# Table of identity cases reads best one pair per line.
+"tests/unit/test_identity.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

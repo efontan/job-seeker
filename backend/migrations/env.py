@@ -4,6 +4,7 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from job_seeker.config import Settings
+from job_seeker.models import Base
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
@@ -12,8 +13,7 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 # Callers (e.g. tests) may pass an explicit URL; otherwise use app settings.
 url = config.get_main_option("sqlalchemy.url") or Settings().database_url
 
-# Models' metadata is wired in from Phase 1 for autogenerate.
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:

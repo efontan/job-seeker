@@ -1,17 +1,23 @@
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from job_seeker.db import create_engine, create_session_factory
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+psycopg://jobseeker:jobseeker@localhost:5432/jobseeker_test",
 )
+TABLES = "companies, sources, jobs, listings, collection_runs, events"
 
 
 def _ensure_database_exists(url: str) -> None:
@@ -34,3 +40,13 @@ def database_url() -> str:
     cfg.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)
     command.upgrade(cfg, "head")
     return TEST_DATABASE_URL
+
+
+@pytest.fixture
+async def session_factory(database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Session factory on an emptied database (seeded Sources included)."""
+    engine = create_engine(database_url)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
+    yield create_session_factory(engine)
+    await engine.dispose()
