@@ -66,7 +66,7 @@ class OpenRouterAgent:
     async def _run[Output](
         self, operation: str, instructions: str, prompt: str, output_type: type[Output]
     ) -> Output:
-        async with self._db.connection() as conn:
+        async with self._db.begin() as conn:
             model_id = (await fetch_one(conn, "SELECT agent_model FROM settings"))["agent_model"]
         model = MeteredModel(self._build_model(model_id), self._ledger, operation)
         agent = PydanticAgent(

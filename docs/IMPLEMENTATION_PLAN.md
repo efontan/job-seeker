@@ -9,7 +9,7 @@ Ways of working (every phase):
 - Each phase lists its key tests; at least one integration test per phase runs against a real Postgres.
 
 ## Phase 0 — Foundations
-- Monorepo: `backend/` (Python, uv, FastAPI, psycopg with plain SQL, Alembic, pytest, ruff), `frontend/` (React, Vite, TanStack Query), `compose.yaml` (pgvector/pgvector Postgres, api, worker).
+- Monorepo: `backend/` (Python, uv, FastAPI, SQLAlchemy with plain SQL, Alembic, pytest, ruff), `frontend/` (React, Vite, TanStack Query), `compose.yaml` (pgvector/pgvector Postgres, api, worker).
 - Settings via env vars and a local `.env` (git-ignored) with a committed `.env.example`.
 - GitHub: connect the repo (your URL, or I create it with `gh` on your account), push `main`.
 - GitHub Action `ci.yml`: on every pull_request and every push to `main`, runs ruff + pytest (with a pgvector Postgres service container) and the frontend typecheck/build.

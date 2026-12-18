@@ -31,7 +31,7 @@ async def test_health_reads_migrated_database(database_url: str) -> None:
 
 
 async def test_health_is_unavailable_when_database_is_unreachable() -> None:
-    async with serve(_app("postgresql://nobody:nothing@127.0.0.1:1/none")) as client:
+    async with serve(_app("postgresql+psycopg://nobody:nothing@127.0.0.1:1/none")) as client:
         response = await client.get("/api/health")
 
     assert response.status_code == 503

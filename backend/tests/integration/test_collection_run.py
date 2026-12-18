@@ -4,11 +4,10 @@ from typing import Any
 
 import httpx
 import pytest
-from psycopg.rows import namedtuple_row
 
 from job_seeker.collection.runs import claim_next_run, request_run
 from job_seeker.collection.service import CollectionService
-from job_seeker.db import Database
+from job_seeker.db import Database, execute
 from job_seeker.events import OutboxPublisher
 from job_seeker.sources import FetchedJob
 
@@ -57,13 +56,15 @@ class Harness:
         self.now = T0
 
     async def add_source(self, kind: str, complete: bool = True) -> FakeAdapter:
-        async with self.db.connection() as conn:
-            await conn.execute("INSERT INTO sources (kind, name) VALUES (%s, %s)", (kind, kind))
+        async with self.db.begin() as conn:
+            await execute(
+                conn, "INSERT INTO sources (kind, name) VALUES (:kind, :kind)", {"kind": kind}
+            )
         self.adapters[kind] = FakeAdapter(kind, complete)
         return self.adapters[kind]
 
     async def run(self) -> Any:
-        async with self.db.connection() as conn:
+        async with self.db.begin() as conn:
             await request_run(conn, "manual", self.now)
             run_id = await claim_next_run(conn, self.now)
         async with httpx.AsyncClient() as client:
@@ -72,12 +73,12 @@ class Harness:
             )
             await service.run(run_id)
         self.now += timedelta(days=1)
-        [run] = await self.rows("SELECT * FROM collection_runs WHERE id = %s", run_id)
+        [run] = await self.rows("SELECT * FROM collection_runs WHERE id = :id", id=run_id)
         return run
 
-    async def rows(self, sql: str, *params: Any) -> list[Any]:
-        async with self.db.connection() as conn, conn.cursor(row_factory=namedtuple_row) as cur:
-            return await (await cur.execute(sql, params)).fetchall()
+    async def rows(self, sql: str, **params: Any) -> list[Any]:
+        async with self.db.begin() as conn:
+            return list(await execute(conn, sql, params))
 
     async def jobs(self) -> list[Any]:
         return await self.rows("SELECT * FROM jobs ORDER BY id")

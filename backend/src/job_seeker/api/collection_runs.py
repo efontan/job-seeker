@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/collection-runs")
 @router.post("", status_code=202)
 async def trigger_collection_run(db: Db) -> dict[str, Any]:
     """Request a manual run; the worker picks it up. Coalesces with an active run."""
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         return await request_run(conn, "manual", datetime.now(UTC))
 
 
@@ -21,7 +21,9 @@ async def trigger_collection_run(db: Db) -> dict[str, Any]:
 async def list_collection_runs(
     db: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20
 ) -> list[dict[str, Any]]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         return await fetch_all(
-            conn, f"SELECT {RUN_COLUMNS} FROM collection_runs ORDER BY id DESC LIMIT %s", (limit,)
+            conn,
+            f"SELECT {RUN_COLUMNS} FROM collection_runs ORDER BY id DESC LIMIT :limit",
+            {"limit": limit},
         )

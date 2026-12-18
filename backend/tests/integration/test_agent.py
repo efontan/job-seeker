@@ -17,7 +17,7 @@ from job_seeker.agent import AgentError
 from job_seeker.agent.openrouter_agent import OpenRouterAgent
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
-from job_seeker.db import fetch_all
+from job_seeker.db import execute, fetch_all
 from job_seeker.profile import Profile
 from job_seeker.spending import SpendCapReached, SpendLedger
 from tests.conftest import serve
@@ -69,7 +69,7 @@ def ledger(db, clock) -> SpendLedger:
 
 
 async def _calls(db) -> list[dict]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         return await fetch_all(conn, "SELECT * FROM model_calls ORDER BY id")
 
 
@@ -96,8 +96,8 @@ async def test_raising_the_cap_resumes_the_same_day(db, ledger) -> None:
     with pytest.raises(SpendCapReached):
         await agent.draft_profile("cv", Profile())
 
-    async with db.connection() as conn:
-        await conn.execute("UPDATE settings SET daily_spend_cap_usd = 5")
+    async with db.begin() as conn:
+        await execute(conn, "UPDATE settings SET daily_spend_cap_usd = 5")
 
     await agent.draft_profile("cv", Profile())
 

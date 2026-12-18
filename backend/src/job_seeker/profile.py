@@ -71,6 +71,6 @@ async def save_profile(conn: Connection, profile: Profile) -> dict[str, Any]:
         return current
     return await fetch_one(
         conn,
-        "INSERT INTO profile_versions (data) VALUES (%s) RETURNING id, data, created_at",
-        (Jsonb(profile.model_dump(mode="json")),),
+        "INSERT INTO profile_versions (data) VALUES (:data) RETURNING id, data, created_at",
+        {"data": Jsonb(profile.model_dump(mode="json"))},
     )

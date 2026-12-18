@@ -35,7 +35,7 @@ def _settings_json(row: dict[str, Any], request: Request) -> dict[str, Any]:
 
 @router.get("")
 async def read_settings(db: Db, request: Request) -> dict[str, Any]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         row = await fetch_one(conn, f"SELECT {COLUMNS} FROM settings")
     return _settings_json(row, request)
 
@@ -43,15 +43,15 @@ async def read_settings(db: Db, request: Request) -> dict[str, Any]:
 @router.patch("")
 async def save_settings(body: SettingsUpdate, db: Db, request: Request) -> dict[str, Any]:
     """Save the owner's settings. The worker and the Agent read them when they next act."""
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         row = await fetch_one(
             conn,
             f"""
             UPDATE settings SET
-                collection_time = coalesce(%(collection_time)s::time, collection_time),
+                collection_time = coalesce(CAST(:collection_time AS time), collection_time),
                 daily_spend_cap_usd =
-                    coalesce(%(daily_spend_cap_usd)s::numeric, daily_spend_cap_usd),
-                agent_model = coalesce(%(agent_model)s::text, agent_model)
+                    coalesce(CAST(:daily_spend_cap_usd AS numeric), daily_spend_cap_usd),
+                agent_model = coalesce(CAST(:agent_model AS text), agent_model)
             RETURNING {COLUMNS}
             """,
             body.model_dump(),

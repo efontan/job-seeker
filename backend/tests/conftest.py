@@ -4,19 +4,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from sqlalchemy import create_engine, make_url, text
 
-from job_seeker.db import Database, create_database
+from job_seeker.db import Database, create_database, execute
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql://jobseeker:jobseeker@localhost:5432/jobseeker_test",
+    "postgresql+psycopg://jobseeker:jobseeker@localhost:5432/jobseeker_test",
 )
 TABLES = (
     "companies, sources, jobs, listings, collection_runs, events, profile_versions, model_calls"
@@ -24,10 +23,15 @@ TABLES = (
 
 
 def _ensure_database_exists(url: str) -> None:
-    name = conninfo_to_dict(url)["dbname"]
-    with psycopg.connect(make_conninfo(url, dbname="postgres"), autocommit=True) as conn:
-        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
-            conn.execute(f'CREATE DATABASE "{name}"')
+    target = make_url(url)
+    engine = create_engine(target.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        found = conn.scalar(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": target.database}
+        )
+        if not found:
+            conn.execute(text(f'CREATE DATABASE "{target.database}"'))
+    engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -43,14 +47,16 @@ def database_url() -> str:
 @pytest.fixture
 async def db(database_url: str) -> AsyncIterator[Database]:
     """The test database, emptied (seeded Sources included)."""
-    async with create_database(database_url) as db:
-        async with db.connection() as conn:
-            await conn.execute(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
-            await conn.execute(
-                "UPDATE settings SET collection_time = '09:00',"
-                " daily_spend_cap_usd = DEFAULT, agent_model = DEFAULT"
-            )
-        yield db
+    db = create_database(database_url)
+    async with db.begin() as conn:
+        await execute(conn, f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
+        await execute(
+            conn,
+            "UPDATE settings SET collection_time = '09:00',"
+            " daily_spend_cap_usd = DEFAULT, agent_model = DEFAULT",
+        )
+    yield db
+    await db.dispose()
 
 
 @asynccontextmanager

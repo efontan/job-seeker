@@ -12,12 +12,12 @@ router = APIRouter(prefix="/api/spending")
 async def read_spending(db: Db, request: Request) -> dict[str, Any]:
     """Today's spend against the cap, and the latest Model Calls."""
     today = await request.app.state.ledger.today()
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         calls = await fetch_all(
             conn,
             """
             SELECT id, operation, model, input_tokens, output_tokens,
-                   cost_usd::float8 AS cost_usd, created_at
+                   CAST(cost_usd AS float8) AS cost_usd, created_at
             FROM model_calls ORDER BY id DESC LIMIT 20
             """,
         )

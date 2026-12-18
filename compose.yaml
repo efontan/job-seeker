@@ -20,7 +20,7 @@ services:
     build: .
     image: job-seeker:local
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     ports:
       - "${API_PORT:-8347}:8000"
@@ -38,7 +38,7 @@ services:
     image: job-seeker:local
     command: ["python", "-m", "job_seeker.worker"]
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     depends_on:
       # The api runs migrations on start; wait for it.

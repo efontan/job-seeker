@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
-from job_seeker.db import fetch_one
+from job_seeker.db import execute, fetch_one
 from job_seeker.worker.__main__ import tick
 from tests.conftest import serve
 
@@ -41,11 +41,12 @@ async def jobs(db) -> dict[str, int]:
         ("SRE", "Globex", ["Beta"], 20, {"closed_at": NOW}),
     ]
     ids = {}
-    async with db.connection() as conn:
-        await conn.execute("INSERT INTO sources (kind, name) VALUES ('a', 'Alpha'), ('b', 'Beta')")
-        await conn.execute(
+    async with db.begin() as conn:
+        await execute(conn, "INSERT INTO sources (kind, name) VALUES ('a', 'Alpha'), ('b', 'Beta')")
+        await execute(
+            conn,
             "INSERT INTO companies (name, normalized_name)"
-            " VALUES ('Acme', 'acme'), ('Globex', 'globex')"
+            " VALUES ('Acme', 'acme'), ('Globex', 'globex')",
         )
         for title, company, sources, days_ago, extra in rows:
             seen = NOW - timedelta(days=days_ago)
@@ -65,22 +66,23 @@ async def jobs(db) -> dict[str, int]:
                 INSERT INTO jobs (identity_hash, company_id, title, location, description,
                                   posted_at, first_seen_at, last_seen_at, closed_at,
                                   application_status)
-                SELECT %(title)s, id, %(title)s, 'Remote (LATAM)', %(description)s,
-                       %(posted_at)s, %(seen)s, %(seen)s, %(closed_at)s, %(application_status)s
-                FROM companies WHERE name = %(company)s
+                SELECT :title, id, :title, 'Remote (LATAM)', :description,
+                       :posted_at, :seen, :seen, :closed_at, :application_status
+                FROM companies WHERE name = :company
                 RETURNING id
                 """,
                 job,
             )
             ids[title] = row["id"]
-            await conn.execute(
+            await execute(
+                conn,
                 """
                 INSERT INTO listings (job_id, source_id, external_id, url, raw,
                                       first_seen_at, last_seen_at)
-                SELECT %s, id, %s, 'https://example.com', '{}', %s, %s
-                FROM sources WHERE name = ANY(%s) ORDER BY name
+                SELECT :job_id, id, :title, 'https://example.com', '{}', :seen, :seen
+                FROM sources WHERE name = ANY(:sources) ORDER BY name
                 """,
-                (ids[title], title, seen, seen, sources),
+                {"job_id": ids[title], "title": title, "seen": seen, "sources": sources},
             )
     return ids
 
@@ -164,16 +166,17 @@ async def test_bulk_application_status_change(client, jobs) -> None:
 
 
 async def test_source_health_comes_from_the_last_run_that_fetched_it(client, jobs, db) -> None:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         for stats in (
             {"Alpha": {"fetched": 3, "error": None}, "Beta": {"fetched": 0, "error": "boom"}},
             {"Alpha": {"fetched": 4, "error": None}},  # Beta was disabled
             {"error": "worker interrupted"},
         ):
-            await conn.execute(
+            await execute(
+                conn,
                 "INSERT INTO collection_runs (trigger, status, finished_at, stats)"
-                " VALUES ('manual', 'partial', %s, %s)",
-                (NOW, Jsonb(stats)),
+                " VALUES ('manual', 'partial', :now, :stats)",
+                {"now": NOW, "stats": Jsonb(stats)},
             )
 
     alpha, beta = (await client.get("/api/sources")).json()

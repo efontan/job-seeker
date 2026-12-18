@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 
-from job_seeker.db import Database, fetch_one
+from job_seeker.db import Database, execute, fetch_one
 
 logger = logging.getLogger(__name__)
 
@@ -49,16 +49,17 @@ class SpendLedger:
     async def today(self) -> Spending:
         today = self._clock().astimezone(self._tz).date()
         starts = datetime.combine(today, time.min, tzinfo=self._tz)
-        async with self._db.connection() as conn:
+        async with self._db.begin() as conn:
             row = await fetch_one(
                 conn,
                 """
-                SELECT daily_spend_cap_usd AS cap,
-                       (SELECT coalesce(sum(cost_usd), 0) FROM model_calls WHERE created_at >= %s)
-                           AS spent
+                SELECT daily_spend_cap_usd AS cap, (
+                    SELECT coalesce(sum(cost_usd), 0) FROM model_calls
+                    WHERE created_at >= :starts
+                ) AS spent
                 FROM settings
                 """,
-                (starts,),
+                {"starts": starts},
             )
         return Spending(row["spent"], row["cap"], starts + timedelta(days=1))
 
@@ -82,12 +83,20 @@ class SpendLedger:
             logger.warning(
                 "no cost known for a %s call to %s; the cap ignores it", operation, model
             )
-        async with self._db.connection() as conn:
-            await conn.execute(
+        async with self._db.begin() as conn:
+            await execute(
+                conn,
                 """
                 INSERT INTO model_calls
                     (operation, model, input_tokens, output_tokens, cost_usd, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (:operation, :model, :input_tokens, :output_tokens, :cost_usd, :created_at)
                 """,
-                (operation, model, input_tokens, output_tokens, cost_usd, self._clock()),
+                {
+                    "operation": operation,
+                    "model": model,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "cost_usd": cost_usd,
+                    "created_at": self._clock(),
+                },
             )

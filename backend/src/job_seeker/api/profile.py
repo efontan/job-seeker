@@ -29,7 +29,7 @@ def _version_json(version: dict[str, Any]) -> dict[str, Any]:
 @router.get("")
 async def read_profile(db: Db) -> dict[str, Any]:
     """The current Profile Version; id is null until a Profile is saved."""
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         version = await current_version(conn)
     if version is None:
         return {"id": None, "created_at": None, "profile": Profile()}
@@ -38,14 +38,14 @@ async def read_profile(db: Db) -> dict[str, Any]:
 
 @router.put("")
 async def write_profile(profile: Profile, db: Db) -> dict[str, Any]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         version = await save_profile(conn, profile)
     return _version_json(version)
 
 
 @router.get("/versions")
 async def list_profile_versions(db: Db) -> list[dict[str, Any]]:
-    async with db.connection() as conn:
+    async with db.begin() as conn:
         versions = await fetch_all(
             conn, "SELECT id, data, created_at FROM profile_versions ORDER BY id DESC LIMIT 50"
         )

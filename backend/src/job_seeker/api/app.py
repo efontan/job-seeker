@@ -2,10 +2,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 
-import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import Scope
@@ -37,8 +37,8 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        async with db:
-            yield
+        yield
+        await db.dispose()
 
     app = FastAPI(title="Job Seeker", lifespan=lifespan)
     app.state.settings = settings
@@ -61,7 +61,7 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
     @app.get("/api/health")
     async def health() -> JSONResponse:
         try:
-            async with db.connection(timeout=3) as conn:
+            async with db.begin() as conn:
                 versions = await fetch_one(
                     conn,
                     """
@@ -70,7 +70,7 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
                                AS pgvector
                     """,
                 )
-        except psycopg.Error:
+        except SQLAlchemyError:
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ok", **versions})
 
