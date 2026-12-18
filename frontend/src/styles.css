@@ -27,7 +27,7 @@ a { color: var(--accent); }
 .empty { padding: 40px 16px; text-align: center; background: var(--panel); border-radius: 8px; }
 .scroll { overflow-x: auto; }
 
-button, select, input[type="search"] {
+button, select, input:is([type="search"], [type="time"]) {
   font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; min-height: 40px; padding: 0 12px;
 }
@@ -60,12 +60,12 @@ th, td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid v
 th { font-size: 0.875rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .jobs[aria-busy="true"] { opacity: 0.6; }
 .jobs .pick { width: 38px; padding-left: 8px; }
-.jobs .title { width: 38%; overflow-wrap: anywhere; }
+.jobs .title { width: 30%; overflow-wrap: anywhere; }
 .jobs .title a { font-weight: 600; text-decoration: none; }
 .jobs .title a:hover { text-decoration: underline; }
 .jobs .date { white-space: nowrap; }
 .jobs .selected { background: var(--panel); }
-.company { display: block; color: var(--muted); }
+.jobs .company { width: 16%; font-weight: 500; overflow-wrap: anywhere; }
 .badge { margin-left: 8px; padding: 1px 8px; border-radius: 4px; font-size: 0.8125rem; background: var(--line); color: var(--ink); }
 .status { min-height: 36px; font-weight: 600; }
 .status[data-status="none"] { font-weight: 400; color: var(--muted); }
@@ -104,7 +104,22 @@ dd { margin: 0; }
 .runs summary { cursor: pointer; padding: 12px 0; }
 .runs summary span { margin-right: 14px; }
 .runs table { margin-bottom: 16px; }
-.settings { margin-bottom: 12px; }
+
+.icon {
+  margin-left: auto; flex: none; width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+  border-color: transparent; background: none; color: var(--muted);
+}
+.icon:hover { color: var(--ink); }
+dialog {
+  width: min(440px, calc(100vw - 32px)); padding: 0; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.3);
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog form { display: grid; gap: 20px; padding: 24px; }
+dialog h2 { font-size: 1.25rem; margin: 0; }
+dialog label { display: grid; gap: 6px; font-weight: 600; }
+dialog label .muted { font-weight: 400; font-size: 0.875rem; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 @media (min-width: 800px) {
   .filters summary { display: none; }
@@ -130,7 +145,7 @@ dd { margin: 0; }
   }
   .jobs td { grid-column: 2 / -1; width: auto; padding: 0; border: 0; }
   .jobs .pick { grid-column: 1; grid-row: 1 / span 5; padding: 3px 0 0 8px; }
-  .jobs .title { width: auto; }
+  .jobs :is(.title, .company) { width: auto; }
   .jobs .date { grid-column: auto; font-size: 0.875rem; color: var(--muted); }
   .jobs .date:nth-of-type(5) { grid-column: 2; }
   .jobs .date::before { content: attr(data-label) " "; }

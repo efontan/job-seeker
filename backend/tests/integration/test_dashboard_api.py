@@ -8,6 +8,7 @@ import pytest
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
 from job_seeker.models import CollectionRun, Company, Job, Listing, Source
+from job_seeker.worker.__main__ import tick
 
 pytestmark = pytest.mark.integration
 
@@ -163,6 +164,33 @@ async def test_source_health_comes_from_the_last_run_that_fetched_it(
     disabled = await client.patch(f"/api/sources/{beta['id']}", json={"enabled": False})
     assert disabled.json()["enabled"] is False
     assert [s["enabled"] for s in (await client.get("/api/sources")).json()] == [True, False]
+
+
+async def test_the_worker_follows_the_saved_collection_time(client, session_factory) -> None:
+    class FakeService:
+        def __init__(self) -> None:
+            self.runs: list[int] = []
+
+        async def run(self, run_id: int) -> None:
+            self.runs.append(run_id)
+
+    service = FakeService()
+    # A zone where it is now about noon, so 23:59 is ahead and 00:00 is past.
+    offset = 12 - datetime.now(UTC).hour
+    zone = f"Etc/GMT{-offset:+d}" if offset else "Etc/GMT"
+    settings = Settings(collection_timezone=zone)
+
+    saved = await client.put("/api/settings", json={"collection_time": "23:59"})
+    assert saved.json()["collection_time"] == "23:59"
+    await tick(settings, session_factory, service)
+    assert service.runs == []
+
+    await client.put("/api/settings", json={"collection_time": "00:00"})
+    await tick(settings, session_factory, service)
+    assert len(service.runs) == 1
+
+    assert (await client.put("/api/settings", json={"collection_time": "25:00"})).status_code == 422
+    assert (await client.get("/api/settings")).json()["collection_time"] == "00:00"
 
 
 async def test_frontend_routes_load_the_app_but_unknown_api_paths_do_not(

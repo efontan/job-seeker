@@ -21,6 +21,7 @@ from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
 from job_seeker.db import create_engine, create_session_factory
 from job_seeker.events import OutboxPublisher
+from job_seeker.models import AppSettings
 from job_seeker.sources import default_adapters
 
 logger = logging.getLogger("job_seeker.worker")
@@ -38,9 +39,10 @@ async def tick(
     async with session_factory() as session, session.begin():
         due = next_scheduled_run(
             await last_run_requested_at(session),
+            await last_run_requested_at(session, "schedule"),
             _now(),
             ZoneInfo(settings.collection_timezone),
-            settings.collection_time,
+            (await session.get_one(AppSettings, 1)).collection_time,
         )
         if _now() >= due:
             run = await request_run(session, "schedule", _now())

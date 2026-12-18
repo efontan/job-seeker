@@ -29,7 +29,7 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 - **Aggregators in v1:** Get on Board, Himalayas, Jobicy, Carryer Tech, silver.dev, HN "Who is hiring" (monthly thread), Levels.fyi (via its MCP server), Talentwind (Notion page).
 - **Company Boards:** the owner pastes a careers URL (Greenhouse, Lever, Ashby, Workday, Teamtailor). The platform is detected from the URL and the board becomes a Source.
 - Sources can be enabled/disabled. Each shows its last run time, Jobs found and errors.
-- **Collection Run:** daily at 09:00 Argentina time, and on demand (dashboard, chat).
+- **Collection Run:** daily at 09:00 Argentina time (configurable), and on demand (dashboard, chat).
   - Each Source is fetched in parallel, using the Source's own filters (engineering category, AR/LATAM location) wherever it supports them.
   - Jobs posted more than 30 days ago are ignored (Jobs without a date are kept).
   - The Engineering Filter (title rule) discards non-engineering Jobs before storage.
@@ -107,7 +107,7 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 - **Companies:** knowledge base list and Company page with research report and its Jobs; multi-select research.
 - **Profile:** chat, editable form, Profile Version history, Re-evaluate button.
 - **Sources:** list with health, enable/disable, add Company Board by URL, "Run now", Collection Run history.
-- **Settings:** Notification Threshold, daily spend cap, Triage thresholds, model ids.
+- **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily spend cap, Triage thresholds, model ids.
 - **Manual Job** form reachable from the Jobs page.
 
 ### 4.10 Cost control

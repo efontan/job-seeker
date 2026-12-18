@@ -99,8 +99,8 @@ export function JobsPage() {
                 />
               </th>
               <th>Job</th>
+              <th>Company</th>
               <th>Location</th>
-              <th>Sources</th>
               <th>Posted</th>
               <th>Found</th>
               <th>Application Status</th>
@@ -139,7 +139,6 @@ export function JobsPage() {
 
 function JobRow(props: { job: Job; selected: boolean; toggle: () => void; search: string }) {
   const { job } = props;
-  const sources = [...new Set(job.listings.map((listing) => listing.source.name))];
   return (
     <tr className={props.selected ? "selected" : undefined}>
       <td className="pick">
@@ -154,13 +153,10 @@ function JobRow(props: { job: Job; selected: boolean; toggle: () => void; search
         <Link to={`/jobs/${job.id}`} state={{ search: props.search }}>
           {job.title}
         </Link>
-        <span className="company">
-          {job.company.name}
-          {job.closed_at && <span className="badge">Closed</span>}
-        </span>
+        {job.closed_at && <span className="badge">Closed</span>}
       </td>
+      <td className="company">{job.company.name}</td>
       <td>{job.location}</td>
-      <td>{job.is_manual && sources.length === 0 ? "Manual" : sources.join(", ")}</td>
       <td className="date" data-label="Posted">{formatDate(job.posted_at)}</td>
       <td className="date" data-label="Found">{formatDate(job.first_seen_at)}</td>
       <td className="status-cell">

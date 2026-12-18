@@ -29,7 +29,7 @@ Ways of working (every phase):
 
 ## Phase 2 — Dashboard v1 (read and track)
 - Jobs table with filters + detail view with Listings; Application Status changes (single + bulk).
-- Sources page (health, enable/disable, Run now, run history); Settings page skeleton.
+- Sources page (health, enable/disable, Run now, run history); Settings modal (time of the daily Collection Run; later phases add theirs).
 - Key tests: integration test of the Jobs API filters and bulk Application Status change.
 - Done when: the owner browses and tracks Jobs locally, in both desktop and mobile layouts.
 

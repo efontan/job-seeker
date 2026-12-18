@@ -85,4 +85,6 @@ export const api = {
   runs: () => request<CollectionRun[]>("/api/collection-runs"),
   triggerRun: () => request<CollectionRun>("/api/collection-runs", "POST"),
   settings: () => request<AppSettings>("/api/settings"),
+  saveSettings: (settings: Pick<AppSettings, "collection_time">) =>
+    request<AppSettings>("/api/settings", "PUT", settings),
 };

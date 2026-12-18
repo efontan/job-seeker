@@ -1,6 +1,6 @@
 """Database models. Names follow GLOSSARY.md."""
 
-from datetime import datetime
+from datetime import datetime, time
 from enum import StrEnum
 from typing import Any
 
@@ -111,6 +111,17 @@ class CollectionRun(Base):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     stats: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
+
+
+class AppSettings(Base):
+    """What the owner changes from the dashboard. A single row, created by its migration."""
+
+    __tablename__ = "settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_settings_single_row"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    # Local time of the daily Collection Run, in Settings.collection_timezone.
+    collection_time: Mapped[time]
 
 
 class Event(Base):

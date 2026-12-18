@@ -48,5 +48,6 @@ async def session_factory(database_url: str) -> AsyncIterator[async_sessionmaker
     engine = create_engine(database_url)
     async with engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
+        await conn.execute(text("UPDATE settings SET collection_time = '09:00'"))
     yield create_session_factory(engine)
     await engine.dispose()
