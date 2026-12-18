@@ -117,7 +117,7 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 
 ## 5. Non-functional requirements
 
-- **Hosting:** Docker Compose deployed with Coolify on the owner's home server (Beelink mini-PC). Not exposed to the internet; no authentication (ADR 0005).
+- **Hosting:** Docker Compose deployed with Coolify on the owner's home server. Not exposed to the internet; no authentication (ADR 0005).
 - **Data:** PostgreSQL with pgvector is the only datastore (embeddings for semantic search live there).
 - **Architecture:** Python backend, React frontend. The Agent is a separate component behind a framework-free interface, with PydanticAI inside; Channels are separate components; Agent capabilities are packaged as Agent Skills (ADR 0002). Pipeline steps communicate through domain events behind a replaceable publish/subscribe interface, implemented first with a Postgres outbox (ADR 0004).
 - **LLM provider:** OpenRouter only, with a single API key.
