@@ -1,0 +1,9 @@
+# Local env & overrides
+.env
+.env.local
+!.env.example
+
+# Editor & tool-specific files
+.vscode/settings.json
+.mise.local.toml
+CLAUDE.local.md
