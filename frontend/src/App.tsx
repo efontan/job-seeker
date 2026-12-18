@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from "react-router";
 import { SettingsDialog } from "./SettingsDialog";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { SourcesPage } from "./pages/SourcesPage";
 
 export function App() {
@@ -13,6 +14,7 @@ export function App() {
         <span className="brand">Job Seeker</span>
         <nav>
           <NavLink to="/jobs">Jobs</NavLink>
+          <NavLink to="/profile">Profile</NavLink>
           <NavLink to="/sources">Sources</NavLink>
         </nav>
         <button
@@ -29,6 +31,7 @@ export function App() {
           <Route path="/" element={<Navigate to="/jobs" replace />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="*" element={<p>This page does not exist.</p>} />
         </Routes>

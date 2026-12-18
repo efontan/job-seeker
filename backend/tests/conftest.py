@@ -17,7 +17,9 @@ TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+psycopg://jobseeker:jobseeker@localhost:5432/jobseeker_test",
 )
-TABLES = "companies, sources, jobs, listings, collection_runs, events"
+TABLES = (
+    "companies, sources, jobs, listings, collection_runs, events, profile_versions, model_calls"
+)
 
 
 def _ensure_database_exists(url: str) -> None:
@@ -48,7 +50,11 @@ async def db(database_url: str) -> AsyncIterator[Database]:
     db = create_database(database_url)
     async with db.begin() as conn:
         await execute(conn, f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
-        await execute(conn, "UPDATE settings SET collection_time = '09:00'")
+        await execute(
+            conn,
+            "UPDATE settings SET collection_time = '09:00',"
+            " daily_spend_cap_usd = DEFAULT, agent_model = DEFAULT",
+        )
     yield db
     await db.dispose()
 

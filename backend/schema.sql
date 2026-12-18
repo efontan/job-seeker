@@ -109,9 +109,46 @@ CREATE SEQUENCE public.listings_id_seq
 
 ALTER SEQUENCE public.listings_id_seq OWNED BY public.listings.id;
 
+CREATE TABLE public.model_calls (
+    id bigint NOT NULL,
+    operation character varying(50) NOT NULL,
+    model character varying(200) NOT NULL,
+    input_tokens integer,
+    output_tokens integer,
+    cost_usd numeric(14,8) NOT NULL,
+    created_at timestamp with time zone NOT NULL
+);
+
+CREATE SEQUENCE public.model_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.model_calls_id_seq OWNED BY public.model_calls.id;
+
+CREATE TABLE public.profile_versions (
+    id integer NOT NULL,
+    data jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE SEQUENCE public.profile_versions_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.profile_versions_id_seq OWNED BY public.profile_versions.id;
+
 CREATE TABLE public.settings (
     id integer NOT NULL,
     collection_time time without time zone NOT NULL,
+    daily_spend_cap_usd numeric(8,2) DEFAULT 1.00 NOT NULL,
+    agent_model character varying(200) DEFAULT 'deepseek/deepseek-v4.1-flash'::character varying NOT NULL,
     CONSTRAINT ck_settings_single_row CHECK ((id = 1))
 );
 
@@ -144,6 +181,10 @@ ALTER TABLE ONLY public.jobs ALTER COLUMN id SET DEFAULT nextval('public.jobs_id
 
 ALTER TABLE ONLY public.listings ALTER COLUMN id SET DEFAULT nextval('public.listings_id_seq'::regclass);
 
+ALTER TABLE ONLY public.model_calls ALTER COLUMN id SET DEFAULT nextval('public.model_calls_id_seq'::regclass);
+
+ALTER TABLE ONLY public.profile_versions ALTER COLUMN id SET DEFAULT nextval('public.profile_versions_id_seq'::regclass);
+
 ALTER TABLE ONLY public.sources ALTER COLUMN id SET DEFAULT nextval('public.sources_id_seq'::regclass);
 
 ALTER TABLE ONLY public.alembic_version
@@ -173,6 +214,12 @@ ALTER TABLE ONLY public.listings
 ALTER TABLE ONLY public.listings
     ADD CONSTRAINT listings_source_id_external_id_key UNIQUE (source_id, external_id);
 
+ALTER TABLE ONLY public.model_calls
+    ADD CONSTRAINT model_calls_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.profile_versions
+    ADD CONSTRAINT profile_versions_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.settings
     ADD CONSTRAINT settings_pkey PRIMARY KEY (id);
 
@@ -183,6 +230,8 @@ ALTER TABLE ONLY public.sources
     ADD CONSTRAINT sources_pkey PRIMARY KEY (id);
 
 CREATE INDEX ix_listings_job_id ON public.listings USING btree (job_id);
+
+CREATE INDEX ix_model_calls_created_at ON public.model_calls USING btree (created_at);
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_company_id_fkey FOREIGN KEY (company_id) REFERENCES public.companies(id);

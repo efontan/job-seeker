@@ -107,7 +107,7 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 - **Companies:** knowledge base list and Company page with research report and its Jobs; multi-select research.
 - **Profile:** chat, editable form, Profile Version history, Re-evaluate button.
 - **Sources:** list with health, enable/disable, add Company Board by URL, "Run now", Collection Run history.
-- **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily spend cap, Triage thresholds, model ids.
+- **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily Spend Cap, Triage thresholds, model ids.
 - **Manual Job** form reachable from the Jobs page.
 
 ### 4.10 Cost control

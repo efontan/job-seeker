@@ -9,4 +9,10 @@ const dateTime = new Intl.DateTimeFormat("en", {
 
 export const formatDate = (iso: string | null) => (iso ? date.format(new Date(iso)) : "Unknown");
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
+export const formatUsd = (amount: number) =>
+  amount.toLocaleString("en", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: amount > 0 && amount < 0.1 ? 4 : 2,
+  });
 export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

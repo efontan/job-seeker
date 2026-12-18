@@ -1,7 +1,8 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,10 +10,14 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-from job_seeker.api import app_settings, collection_runs, jobs, sources
+from job_seeker.agent import Agent, AgentError, AgentNotConfigured
+from job_seeker.agent.openrouter_agent import OpenRouterAgent, openrouter_models
+from job_seeker.agent.prices import OpenRouterPrices
+from job_seeker.api import app_settings, collection_runs, jobs, profile, sources, spending
 from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
 from job_seeker.db import create_database, fetch_one
+from job_seeker.spending import SpendCapReached, SpendLedger
 
 
 class FrontendFiles(StaticFiles):
@@ -28,7 +33,7 @@ class FrontendFiles(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, agent: Agent | None = None) -> FastAPI:
     settings = settings or Settings()
     db = create_database(settings.database_url)
 
@@ -44,6 +49,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = db
+    ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
+    app.state.ledger = ledger
+    app.state.agent = agent or OpenRouterAgent(
+        db, ledger, openrouter_models(settings.openrouter_api_key), OpenRouterPrices()
+    )
+
+    @app.exception_handler(SpendCapReached)
+    async def spend_cap_reached(_: Request, exc: SpendCapReached) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=429)
+
+    @app.exception_handler(AgentError)
+    async def agent_failed(_: Request, exc: AgentError) -> JSONResponse:
+        status = 503 if isinstance(exc, AgentNotConfigured) else 502
+        return JSONResponse({"detail": str(exc)}, status_code=status)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -65,6 +84,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sources.router)
     app.include_router(collection_runs.router)
     app.include_router(app_settings.router)
+    app.include_router(profile.router)
+    app.include_router(spending.router)
 
     # Mounted last so /api routes take precedence.
     if settings.frontend_dist.is_dir():

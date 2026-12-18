@@ -204,16 +204,18 @@ async def test_the_worker_follows_the_saved_collection_time(client, db) -> None:
     zone = f"Etc/GMT{-offset:+d}" if offset else "Etc/GMT"
     settings = Settings(collection_timezone=zone)
 
-    saved = await client.put("/api/settings", json={"collection_time": "23:59"})
+    saved = await client.patch("/api/settings", json={"collection_time": "23:59"})
     assert saved.json()["collection_time"] == "23:59"
     await tick(settings, db, service)
     assert service.runs == []
 
-    await client.put("/api/settings", json={"collection_time": "00:00"})
+    await client.patch("/api/settings", json={"collection_time": "00:00"})
     await tick(settings, db, service)
     assert len(service.runs) == 1
 
-    assert (await client.put("/api/settings", json={"collection_time": "25:00"})).status_code == 422
+    assert (
+        await client.patch("/api/settings", json={"collection_time": "25:00"})
+    ).status_code == 422
     assert (await client.get("/api/settings")).json()["collection_time"] == "00:00"
 
 

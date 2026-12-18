@@ -60,7 +60,35 @@ export type CollectionRun = {
   stats: Record<string, SourceStats | string>;
 };
 
-export type AppSettings = { collection_time: string; collection_timezone: string };
+export type AppSettings = {
+  collection_time: string;
+  collection_timezone: string;
+  daily_spend_cap_usd: number;
+  agent_model: string;
+  agent_configured: boolean;
+};
+
+export type Profile = {
+  summary: string;
+  years_of_experience: number | null;
+  seniority: string | null;
+  work_history: { company: string; title: string; period: string; description: string }[];
+  technologies: { name: string; proficiency: string }[];
+  target_roles: string[];
+  preferred_domains: string[];
+  excluded_domains: string[];
+  company_preferences: string;
+  salary_expectations: string;
+  languages: { name: string; level: string }[];
+  work_intensity_tolerance: string | null;
+  dealbreakers: string[];
+  eligibility: { remote_regions: string[]; hybrid_city: string; company_origins: string[] };
+};
+
+// id and created_at are null until a Profile is saved.
+export type ProfileVersion = { id: number | null; created_at: string | null; profile: Profile };
+
+export type Spending = { today_usd: number; cap_usd: number; paused: boolean };
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -68,7 +96,12 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`The server answered ${response.status} for ${path}`);
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail;
+    throw new Error(
+      typeof detail === "string" ? detail : `The server answered ${response.status} for ${path}`,
+    );
+  }
   return response.json();
 }
 
@@ -86,6 +119,13 @@ export const api = {
   runs: () => request<CollectionRun[]>("/api/collection-runs"),
   triggerRun: () => request<CollectionRun>("/api/collection-runs", "POST"),
   settings: () => request<AppSettings>("/api/settings"),
-  saveSettings: (settings: Pick<AppSettings, "collection_time">) =>
-    request<AppSettings>("/api/settings", "PUT", settings),
+  saveSettings: (
+    settings: Pick<AppSettings, "collection_time" | "daily_spend_cap_usd" | "agent_model">,
+  ) => request<AppSettings>("/api/settings", "PATCH", settings),
+  spending: () => request<Spending>("/api/spending"),
+  profile: () => request<ProfileVersion>("/api/profile"),
+  profileVersions: () => request<ProfileVersion[]>("/api/profile/versions"),
+  saveProfile: (profile: Profile) => request<ProfileVersion>("/api/profile", "PUT", profile),
+  draftProfile: (text: string, current: Profile) =>
+    request<Profile>("/api/profile/draft", "POST", { text, current }),
 };

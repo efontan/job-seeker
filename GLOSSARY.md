@@ -83,6 +83,16 @@ A saved snapshot of the Profile. Every Evaluation records the Profile Version it
 An Evaluation made against an older Profile Version than the current one. It is kept and shown as possibly outdated until the owner asks for re-evaluation.
 _Avoid_: Stale score
 
+### Spending
+
+**Model Call**:
+One call to an LLM or decision model, recorded with its cost. Until the cost is known it counts as the most it could be.
+_Avoid_: Request, completion
+
+**Spend Cap**:
+The most the owner lets Model Calls cost in one day (Argentina time). At the cap, model work pauses until the next day or until the owner raises it.
+_Avoid_: Budget, quota, limit
+
 ### Talking to the agent
 
 **Agent**:
