@@ -58,7 +58,7 @@ class Job(Base):
     is_manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     company: Mapped[Company] = relationship()
-    listings: Mapped[list["Listing"]] = relationship(back_populates="job")
+    listings: Mapped[list[Listing]] = relationship(back_populates="job")
 
 
 class Listing(Base):
