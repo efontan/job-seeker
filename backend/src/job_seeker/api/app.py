@@ -10,6 +10,7 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from job_seeker.api import app_settings, collection_runs, jobs, sources
+from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
 from job_seeker.db import create_database, fetch_one
 
@@ -37,6 +38,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await db.dispose()
 
     app = FastAPI(title="Job Seeker", lifespan=lifespan)
+    app.add_middleware(
+        BrowserProtection,
+        allowed_hosts=[host.strip() for host in settings.allowed_hosts.split(",") if host.strip()],
+    )
     app.state.settings = settings
     app.state.db = db
 

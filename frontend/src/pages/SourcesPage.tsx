@@ -127,6 +127,9 @@ function RunItem({ run }: { run: CollectionRun }) {
                     <td>
                       {name}
                       {stats.error && <p className="error">{stats.error}</p>}
+                      {Boolean(stats.malformed) && (
+                        <p className="muted">{stats.malformed} malformed Jobs skipped</p>
+                      )}
                     </td>
                     <td>{stats.fetched}</td>
                     <td>{stats.new_jobs}</td>
