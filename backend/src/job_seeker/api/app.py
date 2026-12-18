@@ -11,12 +11,20 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from job_seeker.agent import Agent, AgentError, AgentNotConfigured
-from job_seeker.agent.openrouter_agent import OpenRouterAgent, openrouter_models
-from job_seeker.agent.prices import OpenRouterPrices
-from job_seeker.api import app_settings, collection_runs, jobs, profile, sources, spending
+from job_seeker.agent.openrouter_agent import create_agent
+from job_seeker.api import (
+    app_settings,
+    assessments,
+    collection_runs,
+    jobs,
+    profile,
+    sources,
+    spending,
+)
 from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
 from job_seeker.db import create_database, fetch_one
+from job_seeker.manual_jobs import PageReader, UnreadableJob
 from job_seeker.spending import SpendCapReached, SpendLedger
 
 
@@ -33,7 +41,11 @@ class FrontendFiles(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
-def create_app(settings: Settings | None = None, agent: Agent | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    agent: Agent | None = None,
+    pages: PageReader | None = None,
+) -> FastAPI:
     settings = settings or Settings()
     db = create_database(settings.database_url)
 
@@ -51,9 +63,8 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
     app.state.db = db
     ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
     app.state.ledger = ledger
-    app.state.agent = agent or OpenRouterAgent(
-        db, ledger, openrouter_models(settings.openrouter_api_key), OpenRouterPrices()
-    )
+    app.state.agent = agent or create_agent(db, ledger, settings.openrouter_api_key)
+    app.state.pages = pages or PageReader()
 
     @app.exception_handler(SpendCapReached)
     async def spend_cap_reached(_: Request, exc: SpendCapReached) -> JSONResponse:
@@ -63,6 +74,10 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
     async def agent_failed(_: Request, exc: AgentError) -> JSONResponse:
         status = 503 if isinstance(exc, AgentNotConfigured) else 502
         return JSONResponse({"detail": str(exc)}, status_code=status)
+
+    @app.exception_handler(UnreadableJob)
+    async def unreadable_job(_: Request, exc: UnreadableJob) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -81,6 +96,7 @@ def create_app(settings: Settings | None = None, agent: Agent | None = None) -> 
         return JSONResponse({"status": "ok", **versions})
 
     app.include_router(jobs.router)
+    app.include_router(assessments.router)
     app.include_router(sources.router)
     app.include_router(collection_runs.router)
     app.include_router(app_settings.router)

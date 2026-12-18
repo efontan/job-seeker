@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import DOMPurify from "dompurify";
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import { Link, useLocation, useParams } from "react-router";
-import { api } from "../api";
-import { ErrorMessage, StatusSelect } from "../components";
-import { formatDate, formatDateTime } from "../format";
+import { api, type JobDetail, type JobFacts, type Triage } from "../api";
+import { AssessmentBadges, ELIGIBILITY_LABELS, ErrorMessage, MatchScore, StatusSelect } from "../components";
+import { formatDate, formatDateTime, formatLabel, formatPercent } from "../format";
 
 const DESCRIPTION_TAGS = [
   "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
@@ -29,7 +29,12 @@ function sanitize(html: string): string {
 export function JobPage() {
   const { id = "" } = useParams();
   const search = (useLocation().state as { search?: string } | null)?.search ?? "";
-  const job = useQuery({ queryKey: ["job", id], queryFn: () => api.job(id) });
+  const job = useQuery({
+    queryKey: ["job", id],
+    queryFn: () => api.job(id),
+    // Until the worker gets to it.
+    refetchInterval: (query) => (query.state.data?.eligibility === "pending" ? 5_000 : false),
+  });
   const description = useMemo(() => sanitize(job.data?.description ?? ""), [job.data?.description]);
 
   return (
@@ -47,7 +52,10 @@ export function JobPage() {
             <aside>
               <h2>Application Status</h2>
               <StatusSelect job={job.data} />
+              {job.data.evaluation && <Facts facts={job.data.evaluation.facts} />}
+              {job.data.triage && <TriageResult triage={job.data.triage} />}
               <h2>Listings</h2>
+              {job.data.listings.length === 0 && <p className="muted">Added without a URL.</p>}
               <ul className="listings">
                 {job.data.listings.map((listing) => (
                   <li key={listing.id}>
@@ -76,14 +84,97 @@ export function JobPage() {
                 )}
               </dl>
             </aside>
-            {description ? (
-              <div className="description" dangerouslySetInnerHTML={{ __html: description }} />
-            ) : (
-              <p className="muted">This Job has no description. Open a Listing to read it.</p>
-            )}
+            <div>
+              <Assessment job={job.data} />
+              {description ? (
+                <div className="description" dangerouslySetInnerHTML={{ __html: description }} />
+              ) : (
+                <p className="muted">This Job has no description. Open a Listing to read it.</p>
+              )}
+            </div>
           </div>
         </>
       )}
     </article>
+  );
+}
+
+function Assessment({ job }: { job: JobDetail }) {
+  return (
+    <section className="assessment" aria-label="Evaluation">
+      <p className="verdict">
+        <MatchScore job={job} />
+        <strong>{ELIGIBILITY_LABELS[job.eligibility]}</strong>
+        <span>
+          <AssessmentBadges job={job} />
+        </span>
+      </p>
+      {job.evaluation ? (
+        <p>{job.evaluation.rationale}</p>
+      ) : (
+        <p className="muted">
+          {job.eligibility === "triage_rejected"
+            ? "One of its Triage probabilities is below the limits in Settings."
+            : "It is evaluated in the background, once you have saved a Profile."}
+        </p>
+      )}
+      {job.assessment_error && (
+        <p className="error">The last attempt failed and will be repeated: {job.assessment_error}</p>
+      )}
+    </section>
+  );
+}
+
+function salary(facts: JobFacts): string {
+  const amounts = [...new Set([facts.salary_min, facts.salary_max])]
+    .filter((amount) => amount !== null)
+    .map((amount) => amount.toLocaleString("en"));
+  if (amounts.length === 0) return "";
+  const period = facts.salary_period ? ` per ${facts.salary_period}` : "";
+  return `${facts.salary_currency ?? ""} ${amounts.join(" to ")}${period}`.trim();
+}
+
+function Facts({ facts }: { facts: JobFacts }) {
+  const rows = [
+    ["Seniority", formatLabel(facts.seniority ?? "")],
+    ["Stack", facts.stack.join(", ")],
+    ["Employment", formatLabel(facts.employment_type ?? "")],
+    ["Work mode", formatLabel(facts.remote_policy ?? "")],
+    ["Open to", facts.allowed_locations.join(", ")],
+    ["Hours", facts.timezone_requirements],
+    ["Salary", salary(facts)],
+    ["Origin", facts.company_origin ?? "Unknown"],
+    ["Intensity", facts.work_intensity_signals.join("; ")],
+  ].filter(([, value]) => value);
+  return (
+    <>
+      <h2>Facts</h2>
+      <dl>
+        {rows.map(([name, value]) => (
+          <Fragment key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+function TriageResult({ triage }: { triage: Triage }) {
+  return (
+    <>
+      <h2>Triage: {triage.outcome}</h2>
+      <dl>
+        <dt>Engineering role</dt>
+        <dd>{formatPercent(triage.engineering)}</dd>
+        <dt>Eligibility</dt>
+        <dd>{formatPercent(triage.eligibility)}</dd>
+        <dt>Company origin</dt>
+        <dd>{formatPercent(triage.company_origin)}</dd>
+        <dt>Likely match</dt>
+        <dd>{formatPercent(triage.match)}</dd>
+      </dl>
+    </>
   );
 }

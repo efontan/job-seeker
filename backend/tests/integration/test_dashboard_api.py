@@ -228,3 +228,84 @@ async def test_frontend_routes_load_the_app_but_unknown_api_paths_do_not(
         assert (await client.get("/jobs/12")).text == "the app"
         assert (await client.get("/api/nope")).status_code == 404
         assert (await client.get("/assets/missing.js")).status_code == 404
+
+
+async def _assess(db, jobs) -> None:
+    """Backend Engineer: Eligible, 85. Frontend Engineer: Ineligible, 40. Data Engineer:
+    rejected by Triage. SRE: pending."""
+    async with db.begin() as conn:
+        await execute(conn, "INSERT INTO profile_versions (data) VALUES ('{}')")
+        for title, eligibility in (("Backend Engineer", 0.9), ("Data Engineer", 0.05)):
+            await execute(
+                conn,
+                """
+                INSERT INTO triages (job_id, profile_version_id, model, engineering,
+                                     eligibility, company_origin, match)
+                VALUES (:id, 1, 'm', 0.9, :eligibility, 0.9, 0.9)
+                """,
+                {"id": jobs[title], "eligibility": eligibility},
+            )
+        for title, eligible, score in (
+            ("Backend Engineer", True, 85),
+            ("Frontend Engineer", False, 40),
+        ):
+            await execute(
+                conn,
+                """
+                INSERT INTO evaluations (job_id, profile_version_id, model, eligible,
+                                         origin_unknown, match_score, rationale, facts)
+                VALUES (:id, 1, 'm', :eligible, true, :score, 'Because.', '{"stack": ["Go"]}')
+                """,
+                {"id": jobs[title], "eligible": eligible, "score": score},
+            )
+
+
+@pytest.mark.parametrize(
+    ("query", "titles"),
+    [
+        ("eligibility=eligible", ["Backend Engineer"]),
+        ("eligibility=ineligible", ["Frontend Engineer"]),
+        ("eligibility=triage_rejected", ["Data Engineer"]),
+        ("eligibility=pending&closed=all", ["SRE"]),
+        ("eligibility=eligible&eligibility=pending&closed=all", ["Backend Engineer", "SRE"]),
+        ("min_match_score=41", ["Backend Engineer"]),
+        ("sort=match", ["Backend Engineer", "Frontend Engineer", "Data Engineer"]),
+        ("outdated=true", []),
+    ],
+)
+async def test_jobs_are_filtered_by_their_assessment(client, jobs, db, query, titles) -> None:
+    await _assess(db, jobs)
+    found = (await client.get(f"/api/jobs?{query}")).json()
+    assert [job["title"] for job in found["items"]] == titles
+    assert found["total"] == len(titles)
+
+
+async def test_saving_the_profile_marks_evaluations_outdated(client, jobs, db) -> None:
+    await _assess(db, jobs)
+    path = f"/api/jobs/{jobs['Backend Engineer']}"
+    job = (await client.get(path)).json()
+    assert job["eligibility"] == "eligible"
+    assert job["evaluation"]["outdated"] is False
+    assert job["evaluation"]["facts"]["stack"] == ["Go"]
+    assert job["triage"]["outcome"] == "passed"
+
+    await client.put("/api/profile", json={"target_roles": ["Platform"]})
+
+    assert (await client.get(path)).json()["evaluation"]["outdated"] is True
+    outdated = (await client.get("/api/jobs?outdated=true&sort=title")).json()["items"]
+    assert [job["title"] for job in outdated] == ["Backend Engineer", "Frontend Engineer"]
+    # The Job rejected by Triage is dismissed, so it is left alone.
+    assert (await client.get("/api/assessments")).json() == {"pending": 0, "outdated": 2}
+    assert (await client.post("/api/assessments/re-evaluate")).json() == {"queued": 2}
+    assert (await client.get("/api/assessments")).json() == {"pending": 2, "outdated": 0}
+
+
+async def test_triage_settings_are_saved_and_checked(client) -> None:
+    before = (await client.get("/api/settings")).json()
+    assert before["triage_model"] == "typesafe/jev-1.16"
+    assert before["triage_min_eligibility"] == 0.2
+
+    changes = {"triage_min_eligibility": 0.35, "triage_model": "~liquid/d1-latest"}
+    assert (await client.patch("/api/settings", json=changes)).json() == {**before, **changes}
+    refused = await client.patch("/api/settings", json={"triage_pass": 1.5})
+    assert refused.status_code == 422

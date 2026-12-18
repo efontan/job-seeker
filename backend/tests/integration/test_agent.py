@@ -18,6 +18,7 @@ from job_seeker.agent import AgentError
 from job_seeker.agent.openrouter_agent import OpenRouterAgent, openrouter_models
 from job_seeker.agent.prices import OpenRouterPrices, PriceLimit
 from job_seeker.api.app import create_app
+from job_seeker.assessment.models import JobContent
 from job_seeker.config import Settings
 from job_seeker.db import execute, fetch_all
 from job_seeker.profile import Profile
@@ -53,7 +54,7 @@ class StubModel:
         usage = RequestUsage(input_tokens=1000, output_tokens=200, cost=self.cost)
         return ModelResponse(parts=[part], usage=usage)
 
-    def build(self, model_id: str) -> FunctionModel:
+    def build(self, model_id: str, *, decision: bool = False) -> FunctionModel:
         return FunctionModel(self.respond, model_name=model_id)
 
 
@@ -205,7 +206,11 @@ async def test_an_openrouter_response_is_logged_with_the_cost_it_reports(db, led
     assert "On-call" in json.dumps(request["messages"])
     # The CV only goes to providers that don't keep it, for no more than was reserved.
     assert request["provider"]["data_collection"] == "deny"
-    assert request["provider"]["max_price"] == {"prompt": 0.0, "completion": 10.0}
+    assert request["provider"]["max_price"] == {
+        "prompt": 0.0,
+        "completion": 10.0,
+        "request": 0.0,
+    }
     assert 16_000 in (request.get("max_tokens"), request.get("max_completion_tokens"))
     [call] = await _calls(db)
     assert (call["operation"], call["model"]) == ("draft_profile", "deepseek/deepseek-v4.1-flash")
@@ -242,6 +247,7 @@ async def test_models_without_a_known_price_are_refused() -> None:
             {"id": "a/fixed", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
             {"id": "a/router", "pricing": {"prompt": "-1", "completion": "-1"}},
             {"id": "a/blank", "pricing": {}},
+            {"id": "a/fee", "pricing": {"prompt": "0", "completion": "0", "request": "0.001"}},
         ]
     }
     online = True
@@ -253,6 +259,7 @@ async def test_models_without_a_known_price_are_refused() -> None:
         return OpenRouterPrices(lambda: httpx.AsyncClient(transport=httpx.MockTransport(handle)))
 
     assert (await prices()("a/fixed")).max_cost(1000, 100) == Decimal("0.0048")  # 4x the price
+    assert (await prices()("a/fee")).max_cost(1000, 100) == Decimal("0.004")
     for model_id in ("a/router", "a/blank", "a/missing"):
         with pytest.raises(AgentError):
             await prices()(model_id)
@@ -325,3 +332,73 @@ async def test_unusable_profiles_are_rejected(client, profile) -> None:
     assert (await client.put("/api/profile", json=profile)).status_code == 422
     draft = {"text": "cv", "current": profile}
     assert (await client.post("/api/profile/draft", json=draft)).status_code == 422
+
+
+JOB = JobContent(
+    title="Backend Engineer",
+    company="Acme",
+    location="Remote (LATAM)",
+    description="<style>p{}</style><p>Python &amp; Go</p><ul><li>On-call</li></ul>",
+)
+PROFILE = Profile(
+    target_roles=["Platform"],
+    work_history=[{"company": "Initech", "title": "Engineer"}],
+    eligibility={"remote_regions": ["Argentina"]},
+)
+
+
+async def test_triage_asks_the_decision_model_for_probabilities(db, ledger) -> None:
+    requests = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        requests.append(body)
+        answer = {
+            "id": "gen-dec-1",
+            "model": body["model"],
+            "answers": {
+                name: {"type": "noul", "noul": 0.1 * n, "confidence": 0.9}
+                for n, name in enumerate(body["questions"], start=1)
+            },
+            "usage": {"input_tokens": 900, "output_tokens": 0, "cost": 0.0000189},
+        }
+        return httpx2.Response(200, json=answer)
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+    models = openrouter_models(SecretStr("test"), client)
+    agent = OpenRouterAgent(db, ledger, models, price)
+
+    probabilities, model_id = await agent.triage(JOB, PROFILE)
+
+    assert model_id == "typesafe/jev-1.16"
+    assert probabilities.engineering == pytest.approx(0.1)
+    assert probabilities.match == pytest.approx(0.4)
+    [request] = requests
+    assert {question["type"] for question in request["questions"].values()} == {"noul"}
+    assert "Python & Go" in request["state"] and "<" not in request["state"]
+    assert "Platform" in request["state"] and "Argentina" in request["state"]
+    assert "Initech" not in request["state"]  # only what the questions need
+    assert request["provider"]["data_collection"] == "deny"
+    [call] = await _calls(db)
+    assert (call["operation"], call["cost_usd"]) == ("triage", Decimal("0.0000189"))
+
+
+async def test_evaluate_measures_the_job_against_the_profile(db, ledger) -> None:
+    openrouter = FakeOpenRouter(
+        {
+            "facts": {"stack": ["Python", "Go"], "company_origin": None},
+            "location_eligible": True,
+            "company_origin_accepted": None,
+            "match_score": 74,
+            "rationale": "Fits the platform role.",
+        }
+    )
+
+    evaluation, model_id = await openrouter.agent(db, ledger).evaluate(JOB, PROFILE)
+
+    assert model_id == "deepseek/deepseek-v4.1-flash"
+    assert evaluation.match_score == 74
+    assert evaluation.eligible and evaluation.origin_unknown
+    messages = json.dumps(openrouter.requests[0]["messages"])
+    assert "Python & Go" in messages and "Initech" in messages
+    assert [call["operation"] for call in await _calls(db)] == ["evaluate"]

@@ -68,6 +68,16 @@ th { font-size: 0.875rem; font-weight: 600; color: var(--muted); white-space: no
 .jobs .selected { background: var(--panel); }
 .jobs .company { width: 16%; font-weight: 500; overflow-wrap: anywhere; }
 .badge { margin-left: 8px; padding: 1px 8px; border-radius: 4px; font-size: 0.8125rem; background: var(--line); color: var(--ink); }
+.score { display: inline-block; min-width: 40px; padding: 2px 8px; border-radius: 6px; text-align: center; font-weight: 700; background: var(--panel); }
+.score[data-level="high"] { color: var(--good); }
+.score[data-level="medium"] { color: var(--warn); }
+.score[data-level="low"] { color: var(--muted); }
+.heading .add { margin-left: auto; flex: none; }
+.heading h1 { flex: none; max-width: 100%; }
+.assessment { display: grid; gap: 8px; max-width: 72ch; margin-top: 24px; padding: 16px; background: var(--panel); border-radius: 8px; }
+.assessment .score { background: var(--bg); font-size: 1.25rem; }
+.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.verdict .badge { margin: 0 8px 0 0; }
 .status { min-height: 36px; font-weight: 600; }
 .status[data-status="none"] { font-weight: 400; color: var(--muted); }
 .status:is([data-status="saved"], [data-status="applied"], [data-status="interviewing"]) { color: var(--accent); }
@@ -137,6 +147,11 @@ dialog form { display: grid; gap: 20px; padding: 24px; }
 dialog h2 { font-size: 1.25rem; margin: 0; }
 dialog label { display: grid; gap: 6px; font-weight: 600; }
 dialog label .muted { font-weight: 400; font-size: 0.875rem; }
+dialog { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.thresholds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.thresholds legend { font-weight: 600; margin-bottom: 8px; }
+.thresholds label { font-size: 0.875rem; font-weight: 400; }
+.thresholds .muted { font-size: 0.875rem; grid-column: 1 / -1; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 @media (min-width: 800px) {
@@ -164,10 +179,10 @@ dialog label .muted { font-weight: 400; font-size: 0.875rem; }
     padding: 14px 0; border-bottom: 1px solid var(--line);
   }
   .jobs td { grid-column: 2 / -1; width: auto; padding: 0; border: 0; }
-  .jobs .pick { grid-column: 1; grid-row: 1 / span 5; padding: 3px 0 0 8px; }
+  .jobs .pick { grid-column: 1; grid-row: 1 / span 6; padding: 3px 0 0 8px; }
   .jobs :is(.title, .company) { width: auto; }
   .jobs .date { grid-column: auto; font-size: 0.875rem; color: var(--muted); }
-  .jobs .date:nth-of-type(5) { grid-column: 2; }
+  .jobs .date:nth-of-type(6) { grid-column: 2; }
   .jobs .date::before { content: attr(data-label) " "; }
   .jobs .status-cell { margin-top: 6px; }
 }

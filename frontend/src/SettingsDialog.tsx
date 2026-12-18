@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
-import { api } from "./api";
-import { ErrorMessage } from "./components";
+import { api, type TriageThresholds } from "./api";
+import { ErrorMessage, Modal } from "./components";
 import { formatUsd } from "./format";
+
+const THRESHOLDS: [keyof TriageThresholds, string][] = [
+  ["triage_min_engineering", "Engineering role"],
+  ["triage_min_eligibility", "Eligibility"],
+  ["triage_min_company_origin", "Company origin"],
+  ["triage_min_match", "Likely match"],
+];
 
 /** Modal that edits and saves the settings. Mounted only while open. */
 export function SettingsDialog({ close }: { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const spending = useQuery({ queryKey: ["spending"], queryFn: api.spending });
@@ -14,22 +19,16 @@ export function SettingsDialog({ close }: { close: () => void }) {
     mutationFn: api.saveSettings,
     onSuccess: (saved) => {
       queryClient.setQueryData(["settings"], saved);
-      void queryClient.invalidateQueries({ queryKey: ["spending"] });
+      // The spend cap and the Triage thresholds change what these show.
+      for (const key of ["spending", "jobs", "job", "assessments"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       close();
     },
   });
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="settings-title"
-      onClose={close}
-      // The form fills the dialog, so a press on the dialog itself is on the backdrop.
-      onMouseDown={(event) => event.target === event.currentTarget && close()}
-    >
+    <Modal titleId="settings-title" close={close}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -38,6 +37,12 @@ export function SettingsDialog({ close }: { close: () => void }) {
             collection_time: String(form.get("collection_time")),
             daily_spend_cap_usd: Number(form.get("daily_spend_cap_usd")),
             agent_model: String(form.get("agent_model")).trim(),
+            triage_model: String(form.get("triage_model")).trim(),
+            triage_min_engineering: percent(form, "triage_min_engineering"),
+            triage_min_eligibility: percent(form, "triage_min_eligibility"),
+            triage_min_company_origin: percent(form, "triage_min_company_origin"),
+            triage_min_match: percent(form, "triage_min_match"),
+            triage_pass: percent(form, "triage_pass"),
           });
         }}
       >
@@ -86,10 +91,40 @@ export function SettingsDialog({ close }: { close: () => void }) {
             />
             <span className="muted">
               {settings.data.agent_configured
-                ? "An OpenRouter model id."
+                ? "Evaluates Jobs and reads what you paste. An OpenRouter model id."
                 : "An OpenRouter model id. Set OPENROUTER_API_KEY in .env and restart to use it."}
             </span>
           </label>
+          <label>
+            Triage model
+            <input
+              name="triage_model"
+              required
+              pattern="[\w.~\-]+/[\w.:\-]+"
+              title="An OpenRouter decision model id, such as typesafe/jev-1.16"
+              defaultValue={settings.data.triage_model}
+            />
+            <span className="muted">
+              Takes a first, cheap look at every Job. An OpenRouter decision model id.
+            </span>
+          </label>
+          <fieldset className="plain thresholds">
+            <legend>Triage rejects a Job below any of these</legend>
+            {THRESHOLDS.map(([name, label]) => (
+              <Percent key={name} name={name} label={label} value={settings.data[name]} />
+            ))}
+          </fieldset>
+          <div className="thresholds">
+            <Percent
+              name="triage_pass"
+              label="Passes with all above"
+              value={settings.data.triage_pass}
+            />
+            <p className="muted">
+              Jobs in between are borderline, and get an Evaluation too. Lowering a limit
+              evaluates the Jobs it no longer rejects.
+            </p>
+          </div>
           </>
         )}
         <ErrorMessage error={settings.error ?? save.error} />
@@ -102,6 +137,25 @@ export function SettingsDialog({ close }: { close: () => void }) {
           </button>
         </div>
       </form>
-    </dialog>
+    </Modal>
+  );
+}
+
+const percent = (form: FormData, name: string) => Number(form.get(name)) / 100;
+
+function Percent(props: { name: string; label: string; value: number }) {
+  return (
+    <label>
+      {props.label} (%)
+      <input
+        type="number"
+        name={props.name}
+        required
+        min="0"
+        max="100"
+        step="1"
+        defaultValue={Math.round(props.value * 100)}
+      />
+    </label>
   );
 }

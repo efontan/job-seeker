@@ -42,7 +42,10 @@ export function SourcesPage() {
       <ErrorMessage error={trigger.error ?? sources.error ?? runs.error} />
       {sources.isPending && <p className="muted">Loading Sources…</p>}
       <ul className="sources">
-        {sources.data?.map((source) => <SourceItem key={source.id} source={source} />)}
+        {sources.data
+          // Jobs added by hand are not collected from anywhere.
+          ?.filter((source) => source.kind !== "manual")
+          .map((source) => <SourceItem key={source.id} source={source} />)}
       </ul>
       <h2>Collection Runs</h2>
       {runs.data?.length === 0 && <p className="empty">No Collection Run yet. Start one with Run now.</p>}

@@ -1,14 +1,18 @@
-"""Background worker: schedules the daily Collection Run and executes requested runs."""
+"""Background worker: schedules the daily Collection Run, executes requested runs, and has
+Jobs triaged and evaluated."""
 
 import asyncio
 import contextlib
 import logging
 import signal
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
 
+from job_seeker.agent.openrouter_agent import create_agent
+from job_seeker.assessment.service import AssessmentService
 from job_seeker.collection.runs import (
     claim_next_run,
     fail_interrupted_runs,
@@ -19,8 +23,9 @@ from job_seeker.collection.runs import (
 from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
 from job_seeker.db import Database, create_database, fetch_one
-from job_seeker.events import OutboxPublisher
+from job_seeker.events import OutboxPublisher, wake_on_events
 from job_seeker.sources import default_adapters
+from job_seeker.spending import SpendLedger
 
 logger = logging.getLogger("job_seeker.worker")
 
@@ -53,6 +58,20 @@ async def tick(
         await service.run(run_id)
 
 
+async def _repeat(
+    work: Callable[[], Awaitable[None]], wake: asyncio.Event, poll_seconds: float
+) -> None:
+    """Do `work` now, and again whenever `wake` is set or `poll_seconds` pass."""
+    while True:
+        wake.clear()
+        try:
+            await work()
+        except Exception:
+            logger.exception("worker task failed")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(wake.wait(), poll_seconds)
+
+
 async def run(settings: Settings) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -62,18 +81,34 @@ async def run(settings: Settings) -> None:
     db = create_database(settings.database_url)
     async with db.begin() as conn:
         await fail_interrupted_runs(conn, _now())
+    ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
+    agent = create_agent(db, ledger, settings.openrouter_api_key)
+    assessments = AssessmentService(db, agent, OutboxPublisher())
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         service = CollectionService(db, client, default_adapters(), OutboxPublisher())
+        published = asyncio.Event()
+        poll = settings.worker_poll_seconds
+        # Apart, so a long Collection Run and a long queue of Jobs don't hold each other up.
+        tasks = [
+            asyncio.create_task(task)
+            for task in (
+                _repeat(lambda: tick(settings, db, service), asyncio.Event(), poll),
+                _repeat(assessments.run_pending, published, poll),
+                wake_on_events(settings.database_url, published),
+            )
+        ]
         logger.info("worker started")
-        while not stop.is_set():
-            try:
-                await tick(settings, db, service)
-            except Exception:
-                logger.exception("worker tick failed")
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), settings.worker_poll_seconds)
+        stopping = asyncio.create_task(stop.wait())
+        # None of the tasks ends by itself; one that does has failed, and so has the worker.
+        await asyncio.wait([stopping, *tasks], return_when=asyncio.FIRST_COMPLETED)
+        failed = [task for task in tasks if task.done()]
+        for task in [stopping, *tasks]:
+            task.cancel()
+        await asyncio.gather(stopping, *tasks, return_exceptions=True)
     await db.dispose()
+    for task in failed:
+        task.result()
     logger.info("worker stopped")
 
 

@@ -8,7 +8,7 @@ import httpx
 
 from job_seeker.agent.interface import AgentError
 
-CATALOG_URL = "https://openrouter.ai/api/v1/models"
+CATALOG_URL = "https://openrouter.ai/api/v1/models?output_modalities=all"
 CATALOG_TTL_SECONDS = 3600
 
 # OpenRouter routes each call to one of many providers, some dearer than the catalog price.
@@ -18,13 +18,14 @@ PRICE_MARGIN = 4
 
 @dataclass(frozen=True)
 class PriceLimit:
-    """The most a call may pay, in USD per token."""
+    """The most a call may pay, in USD per token, plus a fee some models charge per call."""
 
     prompt: Decimal
     completion: Decimal
+    request: Decimal = Decimal(0)
 
     def max_cost(self, input_tokens: int, output_tokens: int) -> Decimal:
-        return input_tokens * self.prompt + output_tokens * self.completion
+        return self.request + input_tokens * self.prompt + output_tokens * self.completion
 
 
 class OpenRouterPrices:
@@ -45,14 +46,15 @@ class OpenRouterPrices:
             raise AgentError(f"OpenRouter has no model {model_id}. Choose another in Settings.")
         try:
             prompt, completion = Decimal(pricing["prompt"]), Decimal(pricing["completion"])
+            request = Decimal(pricing.get("request") or 0)
         except (KeyError, TypeError, InvalidOperation) as exc:
             raise AgentError(f"The price of {model_id} is unknown.") from exc
-        if not (prompt >= 0 and completion >= 0):  # routers report -1
+        if not (prompt >= 0 and completion >= 0 and request >= 0):  # routers report -1
             raise AgentError(
                 f"{model_id} has no fixed price, so the spend cap can't cover it. "
                 "Choose another model in Settings."
             )
-        return PriceLimit(prompt * PRICE_MARGIN, completion * PRICE_MARGIN)
+        return PriceLimit(prompt * PRICE_MARGIN, completion * PRICE_MARGIN, request * PRICE_MARGIN)
 
     async def _read_catalog(self) -> None:
         try:

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, type Profile, type ProfileVersion } from "../api";
-import { ErrorMessage } from "../components";
+import { ErrorMessage, useAssessments } from "../components";
 import { capitalize, formatDateTime } from "../format";
 
 const SENIORITIES = ["junior", "semi_senior", "senior", "staff", "principal"];
@@ -46,7 +46,10 @@ function ProfileEditor({ saved }: { saved: ProfileVersion }) {
     mutationFn: api.saveProfile,
     onSuccess: (version) => {
       queryClient.setQueryData(["profile"], version);
-      void queryClient.invalidateQueries({ queryKey: ["profile-versions"] });
+      // A new version makes Evaluations outdated.
+      for (const key of ["profile-versions", "assessments", "jobs", "job"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       replace(version.profile, "");
     },
   });
@@ -60,6 +63,7 @@ function ProfileEditor({ saved }: { saved: ProfileVersion }) {
 
   return (
     <div className="profile">
+      <ReEvaluate />
       <DraftFromText current={profile} disabled={save.isPending} apply={replace} />
       <form
         onSubmit={(event) => {
@@ -86,6 +90,33 @@ function ProfileEditor({ saved }: { saved: ProfileVersion }) {
       </form>
       <Versions currentId={saved.id} load={replace} />
     </div>
+  );
+}
+
+/** Offers to assess again the Jobs that an older Profile Version decided. */
+function ReEvaluate() {
+  const queryClient = useQueryClient();
+  const assessments = useAssessments();
+  const reEvaluate = useMutation({
+    mutationFn: api.reEvaluate,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["assessments"] }),
+  });
+  const { outdated = 0, pending = 0 } = assessments.data ?? {};
+  if (outdated === 0 && pending === 0) return <ErrorMessage error={assessments.error} />;
+  return (
+    <section className="draft" aria-label="Evaluations">
+      <p role="status">
+        {outdated > 0 &&
+          `${outdated.toLocaleString("en")} open ${outdated === 1 ? "Job was" : "Jobs were"} assessed against an older Profile Version. `}
+        {pending > 0 && `${pending.toLocaleString("en")} waiting for Evaluation.`}
+      </p>
+      {outdated > 0 && (
+        <button disabled={reEvaluate.isPending} onClick={() => reEvaluate.mutate()}>
+          Re-evaluate
+        </button>
+      )}
+      <ErrorMessage error={reEvaluate.error} />
+    </section>
   );
 }
 
