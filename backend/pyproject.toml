@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.168.3",
     "httpx>=0.29.0",
     "psycopg[binary,pool]>=3.3.10",
+    "pydantic-ai-slim[openrouter]>=2.82.0",
     "pydantic-settings>=2.16.4",
     "tzdata>=2026.6",
     "uvicorn[standard]>=0.58.0",

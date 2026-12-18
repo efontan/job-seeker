@@ -27,7 +27,7 @@ a { color: var(--accent); }
 .empty { padding: 40px 16px; text-align: center; background: var(--panel); border-radius: 8px; }
 .scroll { overflow-x: auto; }
 
-button, select, input:is([type="search"], [type="time"]) {
+button, select, textarea, input:not([type="checkbox"]) {
   font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; min-height: 40px; padding: 0 12px;
 }
@@ -36,6 +36,7 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 :disabled { opacity: 0.6; cursor: default; }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 button.quiet { border-color: transparent; background: none; color: var(--accent); }
+textarea { width: 100%; padding: 8px 12px; resize: vertical; }
 input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 
 .topbar {
@@ -105,6 +106,22 @@ dd { margin: 0; }
 .runs summary span { margin-right: 14px; }
 .runs table { margin-bottom: 16px; }
 
+.profile { display: grid; gap: 32px; max-width: 860px; }
+.profile section { display: grid; gap: 14px; }
+.profile h2 { margin: 0; }
+.profile label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); align-content: start; }
+.profile :is(input, select, textarea) { width: 100%; font-size: 1rem; color: var(--ink); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.profile .row { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; gap: 8px; }
+.profile .experience { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.profile button { justify-self: start; }
+.draft { padding: 16px; background: var(--panel); border-radius: 8px; }
+.savebar {
+  position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line);
+}
+.versions { list-style: none; padding: 0; }
+.versions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 .icon {
   margin-left: auto; flex: none; width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
   border-color: transparent; background: none; color: var(--muted);
@@ -130,7 +147,9 @@ dialog label .muted { font-weight: 400; font-size: 0.875rem; }
 
 /* On a phone each Job row becomes a card. */
 @media (max-width: 799px) {
-  button, select, input[type="search"], .status { min-height: 44px; }
+  button, select, input:not([type="checkbox"]), .status { min-height: 44px; }
+  .profile .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .profile .row > :first-child { grid-column: 1 / -1; }
   .bulkbar { gap: 8px; padding: 10px 12px; }
   .bulkbar .quiet { padding: 0 4px; }
   .bulkbar select { flex: 1 1 100px; }
@@ -151,3 +170,4 @@ dialog label .muted { font-weight: 400; font-size: 0.875rem; }
   .jobs .date::before { content: attr(data-label) " "; }
   .jobs .status-cell { margin-top: 6px; }
 }
+fieldset.plain { border: 0; margin: 0; padding: 0; }

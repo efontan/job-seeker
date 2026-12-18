@@ -36,8 +36,8 @@ Ways of working (every phase):
 ## Phase 3 — Agent component, Profile, cost control
 - Agent package: framework-free interface, PydanticAI + OpenRouter inside, model ids configurable.
 - Cost ledger per call + daily spend cap with pause/resume.
-- Profile + Profile Versions: editable form first (chat comes in Phase 6).
-- Key tests: spend cap pauses at the limit and resumes the next day; saving the Profile creates a version and marks Evaluations outdated.
+- Profile + Profile Versions: editable form first (chat comes in Phase 6), which the Agent can fill from pasted text.
+- Key tests: spend cap pauses at the limit and resumes the next day; saving the Profile creates a version.
 - Done when: a Profile is saved and an Agent call is logged with its cost.
 
 ## Phase 4 — Triage and Evaluation
@@ -45,7 +45,7 @@ Ways of working (every phase):
 - LLM Evaluation with structured output (facts, Eligibility, Match Score, rationale); emits JobEvaluated.
 - Outdated Evaluation label on Profile save; Re-evaluate button.
 - Manual Job form (URL fetch + pasted text fallback) through the same pipeline.
-- Key tests: Triage routing (reject / borderline / pass) with stubbed probabilities; Evaluation stores structured output and emits JobEvaluated; origin unknown -> Eligible + flag; a Manual Job matching an existing Job Identity becomes a Listing.
+- Key tests: saving the Profile marks Evaluations outdated; Triage routing (reject / borderline / pass) with stubbed probabilities; Evaluation stores structured output and emits JobEvaluated; origin unknown -> Eligible + flag; a Manual Job matching an existing Job Identity becomes a Listing.
 - Done when: new Jobs show Eligibility and Match Score; calibrate thresholds on a real day's Jobs.
 
 ## Phase 5 — Telegram notifications
