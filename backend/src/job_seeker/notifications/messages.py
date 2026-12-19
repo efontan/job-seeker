@@ -64,8 +64,8 @@ def failed_runs_message(events: Sequence[CollectionRunFinished]) -> str:
 def spend_cap_message(events: Sequence[SpendCapHit]) -> str:
     latest = events[-1]
     return (
-        f"⚠️ The daily Spend Cap of ${latest.cap_usd} is reached: ${latest.spent_usd} is spent "
-        "and there is no room for more. Jobs wait to be assessed until the next day, or until "
+        f"⚠️ The daily Spend Cap of ${latest.cap_usd} was reached: ${latest.spent_usd} was spent "
+        "and there was no room for more. Jobs wait to be assessed until the day after, or until "
         "you raise the cap in Settings."
     )
 

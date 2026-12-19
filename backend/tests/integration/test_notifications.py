@@ -3,6 +3,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,11 +14,18 @@ from job_seeker.assessment.models import JobFacts
 from job_seeker.collection.runs import fail_interrupted_runs
 from job_seeker.config import Settings, TelegramConfig
 from job_seeker.db import Database
-from job_seeker.events import CollectionRunFinished, OutboxPublisher
+from job_seeker.events import (
+    CollectionRunFinished,
+    JobEvaluated,
+    OutboxConsumer,
+    OutboxPublisher,
+    SpendCapHit,
+)
 from job_seeker.notifications.buttons import ButtonListener
 from job_seeker.notifications.service import Notifier
 from job_seeker.spending import SpendCapReached, Spending
 from job_seeker.telegram import TelegramClient, TelegramUnavailable
+from job_seeker.worker.__main__ import tick
 from tests.integration.test_assessment import Pipeline, evaluation
 
 pytestmark = pytest.mark.integration
@@ -36,6 +44,7 @@ class FakeTelegram:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.failures: list[Exception | httpx.Response] = []
         self.down = False
+        self.no_answer_to: set[str] = set()
         self.updates: list[dict[str, Any]] = []
         self.http = httpx.AsyncClient(transport=httpx.MockTransport(self._answer))
         self.client = TelegramClient(self.http, SecretStr(TOKEN))
@@ -43,7 +52,7 @@ class FakeTelegram:
     def _answer(self, request: httpx.Request) -> httpx.Response:
         method = request.url.path.removeprefix(f"/bot{TOKEN}/")
         params = json.loads(request.content)
-        if self.down:
+        if self.down or method in self.no_answer_to:
             raise httpx.ConnectError("unreachable", request=request)
         self.calls.append((method, params))
         result: Any = True
@@ -81,7 +90,14 @@ class Harness(Pipeline):
             self.pauses.append(seconds)
 
         self.notifier = Notifier(
-            self.db, self.telegram.client, CONFIG, clock=lambda: self.now, pause=pause
+            self.db,
+            self.telegram.client,
+            CONFIG,
+            OutboxConsumer(self.db, "match_notifications", JobEvaluated, from_now=True),
+            OutboxConsumer(self.db, "run_alerts", CollectionRunFinished, from_now=True),
+            OutboxConsumer(self.db, "spend_cap_alerts", SpendCapHit, from_now=True),
+            clock=lambda: self.now,
+            pause=pause,
         )
 
     async def notify(self) -> None:
@@ -218,6 +234,7 @@ async def test_an_outage_loses_and_repeats_nothing(harness) -> None:
     await harness.execute(f"UPDATE jobs SET closed_at = now() WHERE id = {closed}")
 
     harness.telegram.down = False
+    harness.now += timedelta(minutes=20)
     await harness.notify()
     await harness.notify()
     assert harness.announced() == ["Before", "During 1", "During 2"]
@@ -229,8 +246,41 @@ async def test_a_message_that_may_not_have_arrived_is_sent_again(harness) -> Non
     harness.telegram.failures = [httpx.ReadTimeout("no answer")]
     await harness.notify()
     assert harness.announced() == []
+    harness.now += timedelta(minutes=1)
     await harness.notify()
     assert harness.announced() == ["Backend Engineer"]
+
+
+async def test_attempts_get_further_apart_while_telegram_does_not_answer(harness) -> None:
+    await harness.collect("Backend Engineer")
+    harness.telegram.failures = [httpx.ReadTimeout("no answer")] * 100
+    for _ in range(4 * 60):  # an hour, looking every 15 seconds
+        await harness.notify()
+        harness.now += timedelta(seconds=15)
+    assert len(harness.telegram.made("sendMessage")) <= 10
+
+
+async def test_what_waits_follows_its_latest_evaluation_not_later_settings(harness) -> None:
+    harness.telegram.down = True
+    await harness.collect("Stays")
+    await harness.collect("Drops")
+    await harness.notify()
+    await harness.execute("UPDATE settings SET notification_threshold = 83")
+    harness.agent.evaluations = {"Drops": evaluation(match_score=60)}
+    await harness.execute("UPDATE jobs SET application_status = 'saved' WHERE title = 'Stays'")
+    await harness.save_profile(target_roles=["Platform"])
+    await harness.execute(
+        "INSERT INTO pending_assessments (job_id, step)"
+        " SELECT id, 'evaluation' FROM jobs WHERE title = 'Drops'"
+    )
+    await harness.notify()
+    await harness.execute("UPDATE jobs SET application_status = NULL")
+    await harness.execute("UPDATE settings SET notification_threshold = 10")
+
+    harness.telegram.down = False
+    harness.now += timedelta(minutes=20)
+    await harness.notify()
+    assert harness.announced() == ["Stays"]
 
 
 async def test_it_waits_as_long_as_telegram_asks(harness) -> None:
@@ -398,6 +448,34 @@ async def test_a_press_is_confirmed_only_once_handled(db) -> None:
     assert await buttons.status(job_id) == "saved"
     await listener.poll()
     assert buttons.telegram.made("getUpdates")[-1]["offset"] == 2
+
+
+async def test_a_press_is_not_repeated_when_showing_it_fails(db) -> None:
+    buttons = Buttons(db)
+    job_id = await buttons.collect("Backend Engineer")
+    buttons.telegram.updates = [press(1, f"save:{job_id}")]
+    listener = ButtonListener(db, buttons.telegram.client, CONFIG)
+    buttons.telegram.no_answer_to = {"answerCallbackQuery", "editMessageReplyMarkup"}
+    await listener.poll()
+    await buttons.execute("UPDATE jobs SET application_status = 'dismissed'")
+    await listener.poll()
+    assert await buttons.status(job_id) == "dismissed"
+
+
+async def test_a_run_cut_short_is_told_and_does_not_block_the_next(harness) -> None:
+    class Broken:
+        async def run(self, run_id: int) -> None:
+            raise ConnectionError("the database went away")
+
+    await harness.execute(
+        "INSERT INTO collection_runs (trigger, status) VALUES ('manual', 'requested')"
+    )
+    with pytest.raises(ConnectionError):
+        await tick(Settings(), harness.db, Broken())
+    await tick(Settings(), harness.db, AsyncMock())
+    await harness.notify()
+    assert "Collection Run 1 failed" in harness.alerts()[0]
+    assert await harness.rows("SELECT 1 FROM collection_runs WHERE status = 'running'") == []
 
 
 def test_telegram_needs_every_setting() -> None:

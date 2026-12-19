@@ -74,7 +74,8 @@ async def claim_next_run(conn: Connection, now: datetime) -> int | None:
 
 
 async def fail_interrupted_runs(conn: Connection, now: datetime) -> list[int]:
-    """Runs left `running` by a worker that died will never finish. Returns their ids."""
+    """Runs left `running` by a worker that died or failed will never finish. Returns their
+    ids."""
     failed = await fetch_all(
         conn,
         """

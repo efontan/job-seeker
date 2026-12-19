@@ -6,21 +6,26 @@ from typing import Any
 from job_seeker.application_status import ApplicationStatus
 from job_seeker.db import Connection, execute, fetch_one
 
-# Evaluated Jobs (as e and j) to tell the owner about: matches they have not acted on yet.
-ANNOUNCEABLE = """
-    e.eligible AND e.match_score >= (SELECT notification_threshold FROM settings)
-    AND j.closed_at IS NULL AND j.application_status IS NULL
-"""
+# Jobs (as j) that are still news to the owner.
+UNDECIDED = "j.closed_at IS NULL AND j.application_status IS NULL"
 
 
 async def queue_matches(conn: Connection, job_ids: list[int]) -> None:
-    """Queue those of these Jobs that are matches and never were queued before."""
+    """Queue those of these Jobs, just evaluated, that are matches and were not announced. The
+    threshold that counts is the one at this time, not when the message is sent."""
+    # What an earlier Evaluation queued is decided again by the latest.
+    await execute(
+        conn,
+        "DELETE FROM match_notifications WHERE sent_at IS NULL AND job_id = ANY(:job_ids)",
+        {"job_ids": job_ids},
+    )
     await execute(
         conn,
         f"""
         INSERT INTO match_notifications (job_id)
         SELECT j.id FROM jobs j JOIN evaluations e ON e.job_id = j.id
-        WHERE j.id = ANY(:job_ids) AND {ANNOUNCEABLE}
+        WHERE j.id = ANY(:job_ids) AND {UNDECIDED} AND e.eligible
+          AND e.match_score >= (SELECT notification_threshold FROM settings)
         ON CONFLICT DO NOTHING
         """,
         {"job_ids": job_ids},
@@ -28,7 +33,7 @@ async def queue_matches(conn: Connection, job_ids: list[int]) -> None:
 
 
 async def next_unsent(conn: Connection, now: datetime) -> dict[str, Any] | None:
-    """The Job to announce next, as long as it still is a match."""
+    """The Job to announce next, unless it closed or the owner acted on it since."""
     return await fetch_one(
         conn,
         f"""
@@ -40,7 +45,7 @@ async def next_unsent(conn: Connection, now: datetime) -> dict[str, Any] | None:
         JOIN jobs j ON j.id = n.job_id
         JOIN companies c ON c.id = j.company_id
         JOIN evaluations e ON e.job_id = j.id
-        WHERE n.sent_at IS NULL AND n.retry_at <= :now AND {ANNOUNCEABLE}
+        WHERE n.sent_at IS NULL AND n.retry_at <= :now AND {UNDECIDED}
         ORDER BY n.queued_at, j.id LIMIT 1
         """,
         {"now": now},
@@ -68,7 +73,7 @@ async def retry_now(conn: Connection) -> None:
     await execute(conn, "UPDATE match_notifications SET retry_at = 'epoch' WHERE sent_at IS NULL")
 
 
-async def decide(conn: Connection, job_id: int, status: ApplicationStatus) -> str | None:
+async def save_or_dismiss(conn: Connection, job_id: int, status: ApplicationStatus) -> str | None:
     """Save or dismiss a Job, unless the owner has gone further with it. Returns the
     Application Status it ends up with, or None if there is no such Job."""
     job = await fetch_one(

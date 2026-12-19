@@ -20,7 +20,15 @@ from job_seeker.collection.runs import fail_interrupted_runs, next_scheduled_run
 from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
 from job_seeker.db import Database, create_database
-from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher, wake_on_events
+from job_seeker.events import (
+    CollectionRunFinished,
+    JobCollected,
+    JobEvaluated,
+    OutboxConsumer,
+    OutboxPublisher,
+    SpendCapHit,
+    wake_on_events,
+)
 from job_seeker.notifications.buttons import ButtonListener
 from job_seeker.notifications.service import Notifier
 from job_seeker.sources import default_adapters
@@ -40,6 +48,9 @@ async def tick(
     service: CollectionService,
 ) -> None:
     async with db.begin() as conn:
+        # Runs happen one at a time, here. One still running was cut short, by a restart or an
+        # error, and would keep new ones from being requested.
+        await fail_interrupted_runs(conn, OutboxPublisher(), _now())
         last_run_at, last_scheduled_at = await last_runs_requested_at(conn)
         owner_settings = await read_settings(conn)
         due = next_scheduled_run(
@@ -80,7 +91,6 @@ async def run(settings: Settings) -> None:
 
     db = create_database(settings.database_url)
     async with db.begin() as conn:
-        await fail_interrupted_runs(conn, OutboxPublisher(), _now())
         await retry_now(conn)  # the API key may be new
     tz = ZoneInfo(settings.collection_timezone)
     ledger = SpendLedger(db, tz)
@@ -102,7 +112,15 @@ async def run(settings: Settings) -> None:
         ]
         if settings.telegram:
             telegram = TelegramClient(client, settings.telegram.bot_token)
-            notifier = Notifier(db, telegram, settings.telegram)
+            # What happened before Telegram was first connected is not news.
+            notifier = Notifier(
+                db,
+                telegram,
+                settings.telegram,
+                OutboxConsumer(db, "match_notifications", JobEvaluated, from_now=True),
+                OutboxConsumer(db, "run_alerts", CollectionRunFinished, from_now=True),
+                OutboxConsumer(db, "spend_cap_alerts", SpendCapHit, from_now=True),
+            )
             await notifier.retry_now()  # the settings may be new
             work += [
                 _repeat(notifier.run_pending, to_notify, poll),

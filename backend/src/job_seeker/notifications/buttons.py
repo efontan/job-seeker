@@ -14,7 +14,7 @@ from job_seeker.config import TelegramConfig
 from job_seeker.db import Database
 from job_seeker.notifications import queries
 from job_seeker.notifications.messages import BUTTONS, match_buttons
-from job_seeker.telegram import TelegramClient, TelegramRejected
+from job_seeker.telegram import TelegramClient, TelegramRejected, TelegramUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class ButtonListener:
                 await self.poll()
             except Exception as exc:
                 logger.warning("button presses wait: %s: %s", type(exc).__name__, exc)
-                await asyncio.sleep(RETRY_SECONDS)
+                await asyncio.sleep(max(RETRY_SECONDS, getattr(exc, "retry_after", 0)))
 
     async def poll(self) -> None:
         """Wait for presses and handle them. One that fails is given again by the next call."""
@@ -74,16 +74,18 @@ class ButtonListener:
         name, _, job = press.data.partition(":")
         wanted, _ = BUTTONS[name]
         async with self._db.begin() as conn:
-            status = await queries.decide(conn, int(job), wanted)
+            status = await queries.save_or_dismiss(conn, int(job), wanted)
         if status is None:
             answer = "This Job no longer exists"
         else:
             answer = status.capitalize() if status == wanted else f"Already {status.capitalize()}"
-        # Rejected when the press is too old to answer, or the buttons already look like that.
-        with contextlib.suppress(TelegramRejected):
+        # The status is saved, so the press must not be handled again: the owner may have chosen
+        # something else since. Showing it fails when the press is too old to answer, the buttons
+        # already look like that, or Telegram is unavailable.
+        with contextlib.suppress(TelegramRejected, TelegramUnavailable):
             await self._telegram.answer_button(press.id, answer)
         if status is not None:
-            with contextlib.suppress(TelegramRejected):
+            with contextlib.suppress(TelegramRejected, TelegramUnavailable):
                 await self._telegram.edit_buttons(
                     message.chat.id, message.message_id, match_buttons(int(job), status)
                 )

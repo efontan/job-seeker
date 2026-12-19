@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from job_seeker.config import TelegramConfig
 from job_seeker.db import Connection, Database
-from job_seeker.events import CollectionRunFinished, JobEvaluated, OutboxConsumer, SpendCapHit
+from job_seeker.events import CollectionRunFinished, EventConsumer, JobEvaluated, SpendCapHit
 from job_seeker.notifications import messages, queries
 from job_seeker.telegram import TelegramClient, TelegramRejected, TelegramUnavailable
 
@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 # Telegram accepts 20 messages per minute in a group.
 SECONDS_BETWEEN_MESSAGES = 3.1
 REJECTED_WAIT = timedelta(hours=1)
+# After each failure in a row the wait doubles. It matters most when Telegram gets messages but
+# its answers do not arrive, since each attempt repeats one.
+FIRST_WAIT_SECONDS = 15
+LAST_WAIT_SECONDS = 900
 
 
 class Notifier:
@@ -30,6 +34,9 @@ class Notifier:
         db: Database,
         telegram: TelegramClient,
         config: TelegramConfig,
+        evaluated: EventConsumer[JobEvaluated],
+        runs: EventConsumer[CollectionRunFinished],
+        caps: EventConsumer[SpendCapHit],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         pause: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -38,10 +45,10 @@ class Notifier:
         self._config = config
         self._clock = clock
         self._pause = pause
-        # What happened before Telegram was first connected is not news.
-        self._evaluated = OutboxConsumer(db, "match_notifications", JobEvaluated, from_now=True)
-        self._runs = OutboxConsumer(db, "run_alerts", CollectionRunFinished, from_now=True)
-        self._caps = OutboxConsumer(db, "spend_cap_alerts", SpendCapHit, from_now=True)
+        self._evaluated = evaluated
+        self._runs = runs
+        self._caps = caps
+        self._failures = 0
         self._not_before = datetime.min.replace(tzinfo=UTC)
 
     async def retry_now(self) -> None:
@@ -58,7 +65,9 @@ class Notifier:
             await self._send_matches()
         except TelegramUnavailable as exc:
             logger.warning("notifications wait: %s", exc)
-            self._not_before = self._clock() + timedelta(seconds=exc.retry_after)
+            wait = min(FIRST_WAIT_SECONDS * 2 ** min(self._failures, 10), LAST_WAIT_SECONDS)
+            self._failures += 1
+            self._not_before = self._clock() + timedelta(seconds=max(wait, exc.retry_after))
 
     async def _send_alerts(self) -> None:
         # Each batch is one message, so a failure never repeats part of it.
@@ -69,11 +78,11 @@ class Notifier:
         async def tell_cap(_: Connection, events: Sequence[SpendCapHit]) -> None:
             await self._send(messages.spend_cap_message(events))
 
-        try:
-            await self._runs.consume(tell_runs)
-            await self._caps.consume(tell_cap)
-        except TelegramRejected as exc:
-            logger.warning("alerts wait: %s", exc)
+        for alerts, tell in ((self._runs, tell_runs), (self._caps, tell_cap)):
+            try:
+                await alerts.consume(tell)
+            except TelegramRejected as exc:
+                logger.warning("alerts wait: %s", exc)
 
     async def _send_matches(self) -> None:
         while True:
@@ -95,6 +104,7 @@ class Notifier:
     async def _send(self, text: str, buttons: messages.Buttons = ()) -> None:
         config = self._config
         await self._telegram.send_message(config.chat_id, config.new_jobs_topic_id, text, buttons)
+        self._failures = 0
 
 
 async def _queue_matches(conn: Connection, events: Sequence[JobEvaluated]) -> None:
