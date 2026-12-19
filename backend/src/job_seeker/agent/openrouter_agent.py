@@ -18,8 +18,9 @@ from pydantic_ai.providers.openrouter import OpenRouterProvider
 from job_seeker.agent.interface import AgentError, AgentNotConfigured, JobHeading
 from job_seeker.agent.metering import MeteredModel
 from job_seeker.agent.prices import OpenRouterPrices, PriceLimit
+from job_seeker.app_settings.queries import read_settings
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
-from job_seeker.db import Database, fetch_one
+from job_seeker.db import Database
 from job_seeker.html_text import html_to_text
 from job_seeker.profile import Profile
 from job_seeker.spending import SpendLedger
@@ -146,8 +147,8 @@ class OpenRouterAgent:
     ) -> tuple[Output, str]:
         """The model's answer and the model's id. `decision` uses the Triage model."""
         async with self._db.begin() as conn:
-            models = await fetch_one(conn, "SELECT agent_model, triage_model FROM settings")
-        model_id = models["triage_model" if decision else "agent_model"]
+            owner_settings = await read_settings(conn)
+        model_id = owner_settings["triage_model" if decision else "agent_model"]
         model = self._build_model(model_id, decision=decision)
         limit = await self._price_limit(model_id)
         routing = {
