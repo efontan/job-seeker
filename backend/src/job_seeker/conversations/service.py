@@ -52,6 +52,7 @@ STYLES = {
 
 # What the Agent is told of a turn that failed, since its tools may have done something.
 FAILED = "Your answer to this failed, maybe after doing part of it. Check before you do it again: "
+INTERRUPTED = "The app stopped before this was answered. Part of it may be done."
 
 
 @dataclass(frozen=True)
@@ -90,12 +91,18 @@ class Conversations:
         self._locks: defaultdict[Channel, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def turns(self, channel: Channel) -> list[dict[str, Any]]:
-        """The turns of the current conversation, waiting for the one being answered."""
-        async with self._locks[channel], self._db.begin() as conn:
+        """The turns of the current conversation, without the one being answered."""
+        async with self._db.begin() as conn:
             conversation_id = await queries.latest_conversation(conn, channel)
             if conversation_id is None:
                 return []
-            return await queries.read_turns(conn, conversation_id, MAX_SHOWN_TURNS)
+            turns = await queries.read_turns(conn, conversation_id, MAX_SHOWN_TURNS)
+        if turns and turns[-1]["answer"] is None and self._locks[channel].locked():
+            turns.pop()
+        return [
+            turn if turn["answer"] is not None else {**turn, "answer": INTERRUPTED, "failed": True}
+            for turn in turns
+        ]
 
     async def start_new(self, channel: Channel) -> None:
         async with self._locks[channel], self._db.begin() as conn:
@@ -105,8 +112,8 @@ class Conversations:
         self, channel: Channel, text: str, profile: Profile | None = None
     ) -> AsyncIterator[ChatEvent | ProfileProposed | AnswerFailed]:
         """What the Agent answers to `text`, ending with AnswerFinished or AnswerFailed. The turn
-        is kept either way. `profile` is the one in the form, unsaved edits included, when there
-        is a form to fill in."""
+        is kept from the start, so not even a restart loses it. `profile` is the one in the form,
+        unsaved edits included, when there is a form to fill in."""
         async with self._locks[channel]:
             async with self._db.begin() as conn:
                 conversation_id = await queries.latest_conversation(conn, channel)
@@ -118,6 +125,7 @@ class Conversations:
                     max_turns=MAX_REMEMBERED_TURNS,
                     max_chars=MAX_REMEMBERED_CHARS,
                 )
+                turn_id = await queries.add_turn(conn, conversation_id, text)
             draft = None if profile is None else ProfileDraft(profile)
             try:
                 async with aclosing(self._answer(channel, text, turns, draft)) as events:
@@ -125,10 +133,9 @@ class Conversations:
                         if isinstance(event, AnswerFinished):
                             proposed = draft is not None and draft.changed
                             async with self._db.begin() as conn:
-                                await queries.add_turn(
+                                await queries.finish_turn(
                                     conn,
-                                    conversation_id,
-                                    question=text,
+                                    turn_id,
                                     answer=make_storable(event.answer),
                                     memory=make_storable(event.memory),
                                     profile=draft.profile.model_dump(mode="json")
@@ -141,9 +148,7 @@ class Conversations:
             except Exception as exc:
                 reason = _reason(exc)
                 async with self._db.begin() as conn:
-                    await queries.add_turn(
-                        conn, conversation_id, question=text, answer=reason, failed=True
-                    )
+                    await queries.finish_turn(conn, turn_id, answer=reason, failed=True)
                 yield AnswerFailed(reason)
 
     def _answer(

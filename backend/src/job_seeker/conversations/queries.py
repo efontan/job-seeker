@@ -27,7 +27,8 @@ async def add_conversation(conn: Connection, channel: str) -> int:
 
 
 async def read_turns(conn: Connection, conversation_id: int, limit: int) -> list[dict[str, Any]]:
-    """The latest turns as the owner saw them, oldest first."""
+    """The latest turns as the owner saw them, oldest first. One that did not end has no
+    answer."""
     return await fetch_all(
         conn,
         """
@@ -48,7 +49,7 @@ async def recent_memory(
         conn,
         """
         SELECT question, memory, failed FROM (
-            SELECT id, question, memory, failed,
+            SELECT id, question, memory, failed OR answer IS NULL AS failed,
                    row_number() OVER (ORDER BY id DESC) AS back,
                    sum(length(CAST(memory AS text))) OVER (ORDER BY id DESC) AS chars
             FROM conversation_turns WHERE conversation_id = :conversation_id
@@ -59,11 +60,23 @@ async def recent_memory(
     )
 
 
-async def add_turn(
+async def add_turn(conn: Connection, conversation_id: int, question: str) -> int:
+    """A turn to be answered. Returns its id, to finish it."""
+    turn = await fetch_one(
+        conn,
+        """
+        INSERT INTO conversation_turns (conversation_id, question, memory)
+        VALUES (:conversation_id, :question, '[]') RETURNING id
+        """,
+        {"conversation_id": conversation_id, "question": question},
+    )
+    return turn["id"]
+
+
+async def finish_turn(
     conn: Connection,
-    conversation_id: int,
+    turn_id: int,
     *,
-    question: str,
     answer: str,
     memory: Sequence[Any] = (),
     failed: bool = False,
@@ -72,13 +85,12 @@ async def add_turn(
     await execute(
         conn,
         """
-        INSERT INTO conversation_turns
-            (conversation_id, question, answer, memory, failed, profile)
-        VALUES (:conversation_id, :question, :answer, :memory, :failed, :profile)
+        UPDATE conversation_turns
+        SET answer = :answer, memory = :memory, failed = :failed, profile = :profile
+        WHERE id = :turn_id
         """,
         {
-            "conversation_id": conversation_id,
-            "question": question,
+            "turn_id": turn_id,
             "answer": answer,
             "memory": Jsonb(list(memory)),
             "failed": failed,

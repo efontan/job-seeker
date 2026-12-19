@@ -56,7 +56,7 @@ CREATE TABLE public.conversation_turns (
     id integer NOT NULL,
     conversation_id integer NOT NULL,
     question text NOT NULL,
-    answer text NOT NULL,
+    answer text,
     memory jsonb NOT NULL,
     failed boolean DEFAULT false NOT NULL,
     profile jsonb,

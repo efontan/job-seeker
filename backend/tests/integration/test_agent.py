@@ -21,6 +21,7 @@ from job_seeker.api.app import create_app
 from job_seeker.assessment.models import JobContent
 from job_seeker.config import Settings
 from job_seeker.db import execute, fetch_all
+from job_seeker.events import OutboxPublisher
 from job_seeker.profile import Profile
 from job_seeker.spending import SpendCapReached, SpendLedger
 from tests.conftest import serve
@@ -73,7 +74,7 @@ def clock() -> Clock:
 
 @pytest.fixture
 def ledger(db, clock) -> SpendLedger:
-    return SpendLedger(db, ART, clock)
+    return SpendLedger(db, OutboxPublisher(), ART, clock)
 
 
 async def _calls(db) -> list[dict]:
@@ -391,7 +392,7 @@ async def test_without_an_api_key_drafting_explains_what_to_do(client) -> None:
 
 
 async def test_a_reached_cap_is_reported_to_the_dashboard(db, database_url) -> None:
-    ledger = SpendLedger(db, ART)
+    ledger = SpendLedger(db, OutboxPublisher(), ART)
     settings = Settings(database_url=database_url, frontend_dist=Path("/nonexistent"))
     agent = OpenRouterAgent(db, ledger, StubModel({"summary": "x"}).build, price)
     async with serve(create_app(settings, agent)) as client:

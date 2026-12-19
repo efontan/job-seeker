@@ -1,3 +1,5 @@
+import re
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import HttpUrl, ValidationError
@@ -22,8 +24,10 @@ def tools(context: SkillContext) -> Tools:
         """
         messages = context.owner_messages
         # Other text could ask for it to be opened, with what the Agent knows as part of it.
-        if url is not None and not any(url in message for message in messages):
-            return {"error": "Only a URL that the owner wrote, copied exactly, can be opened."}
+        if url is not None:
+            if not _wrote(messages, url):
+                return {"error": "Only a URL that the owner wrote, copied exactly, can be opened."}
+            url = url if "://" in url else f"https://{url}"
         if url is not None and not _is_usable(url):
             return {"error": "This is not the URL of a web page."}
         text = None
@@ -47,6 +51,15 @@ def tools(context: SkillContext) -> Tools:
         return {"job_id": job_id, "already_known": not created}
 
     return [add_job]
+
+
+def _wrote(messages: Sequence[str], url: str) -> bool:
+    """Whether the owner wrote `url`, maybe without its https://, as people do."""
+    if "://" in url and any(url in message for message in messages):
+        return True
+    # From its start: the end of a host name is the name of another host.
+    bare = re.compile(r"(?<![\w.:/@-])" + re.escape(url.removeprefix("https://")))
+    return any(bare.search(message) for message in messages)
 
 
 def _is_usable(url: str) -> bool:

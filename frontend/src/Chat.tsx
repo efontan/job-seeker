@@ -11,14 +11,15 @@ type Turn = {
   failed: boolean;
   profile: Profile | null; // as the Agent proposed it
 };
-type Pending = { question: string; text: string; skill: string | null };
+type Answering = { question: string; text: string; skill: string | null };
+type Pending = Answering & { yours: boolean }; // asked in this tab
 type Message =
-  | { type: "conversation"; turns: Turn[] }
+  | { type: "conversation"; turns: Turn[]; answering: Answering | null }
+  | { type: "asked"; question: string; yours: boolean }
   | { type: "text"; text: string }
   | { type: "skill"; skill: string }
   | { type: "profile"; profile: Profile; changed: (keyof Profile)[] }
-  | { type: "answer"; answer: string }
-  | { type: "error"; detail: string };
+  | { type: "refused"; detail: string };
 
 const RECONNECT_MS = 2000;
 const MAX_SHOWN_TURNS = 100; // the server sends no more
@@ -36,7 +37,8 @@ const DOING: Record<string, string> = {
   profile: "Filling in the Profile…",
 };
 
-/** A conversation with the Agent. It goes on where it was left, also after losing connection. */
+/** A conversation with the Agent, the same in every tab. It goes on where it was left, also after
+ *  losing connection or leaving in the middle of an answer. */
 export function Chat(props: {
   channel: "dashboard" | "profile";
   hint: string;
@@ -56,20 +58,47 @@ export function Chat(props: {
   const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
   const sentProfile = useRef<Profile | null>(null);
-  const proposed = useRef<Profile | null>(null);
+  const [refusal, setRefusal] = useState("");
+
+  const giveBack = (question: string) => setText((typed) => typed || question);
 
   const receive = (message: Message) => {
     switch (message.type) {
       case "conversation": {
-        // A question that got lost, as when the server restarts, goes back to be sent again.
-        const added = message.turns.length > (turns?.length ?? 0);
-        const full = message.turns.length >= MAX_SHOWN_TURNS;
-        const answered = message.turns.at(-1)?.question === pending?.question && (added || full);
-        if (pending && !answered) setText((typed) => typed || pending.question);
+        const { answering } = message;
+        const last = message.turns.at(-1);
+        if (pending?.yours && answering?.question !== pending.question) {
+          // A question that failed or got lost goes back to be sent again.
+          const added = message.turns.length > (turns?.length ?? 0);
+          const full = message.turns.length >= MAX_SHOWN_TURNS;
+          const ended = last?.question === pending.question && (added || full);
+          if (!ended || last.failed) giveBack(pending.question);
+        }
         setTurns(message.turns);
-        setPending(null);
+        setPending(
+          answering && {
+            ...answering,
+            yours: pending?.yours === true && answering.question === pending.question,
+          },
+        );
+        if (pending && !answering) {
+          // The Agent may have changed anything. The Profile in the form is only the owner's.
+          void queryClient.invalidateQueries({
+            predicate: (query) => query.queryKey[0] !== "profile",
+          });
+        }
         break;
       }
+      case "asked":
+        if (message.yours) {
+          setText((typed) => (typed.trim() === message.question ? "" : typed));
+        } else {
+          // From another tab, so its answer is not for the form in this one.
+          if (pending?.yours) giveBack(pending.question);
+          sentProfile.current = null;
+        }
+        setPending({ question: message.question, text: "", skill: null, yours: message.yours });
+        break;
       case "text":
         setPending((now) => now && { ...now, text: now.text + message.text, skill: null });
         break;
@@ -77,26 +106,16 @@ export function Chat(props: {
         setPending((now) => now && { ...now, text: "", skill: message.skill });
         break;
       case "profile":
-        proposed.current = message.profile;
         if (sentProfile.current) {
           props.form?.fill(message.profile, message.changed, sentProfile.current);
         }
         break;
-      case "answer":
-      case "error": {
-        const failed = message.type === "error";
-        const answer = message.type === "error" ? message.detail : message.answer;
-        if (pending) {
-          const turn = { question: pending.question, answer, failed, profile: proposed.current };
-          setTurns((before) => [...(before ?? []), turn]);
-          if (failed) setText((typed) => typed || pending.question);
+      case "refused":
+        setRefusal(message.detail);
+        if (pending?.yours) {
+          giveBack(pending.question);
+          setPending(null);
         }
-        setPending(null);
-        // The Agent may have changed anything. The Profile in the form is only the owner's.
-        void queryClient.invalidateQueries({
-          predicate: (query) => query.queryKey[0] !== "profile",
-        });
-      }
     }
   };
   const latestReceive = useRef(receive);
@@ -135,11 +154,11 @@ export function Chat(props: {
     const question = text.trim();
     if (!ready || !question) return;
     sentProfile.current = props.form ? withoutUnfinished(props.form.profile) : null;
-    proposed.current = null;
     socket.current?.send(
       JSON.stringify({ type: "ask", text: question, profile: sentProfile.current }),
     );
-    setPending({ question, text: "", skill: null });
+    setPending({ question, text: "", skill: null, yours: true });
+    setRefusal("");
     setText("");
   };
 
@@ -179,6 +198,11 @@ export function Chat(props: {
         >
           New conversation
         </button>
+        {refusal && (
+          <span className="error" role="alert">
+            {refusal}
+          </span>
+        )}
         {!connected && (
           <span className="muted" role="status">
             Connecting…

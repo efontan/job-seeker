@@ -97,7 +97,7 @@ async def run(settings: Settings) -> None:
     async with db.begin() as conn:
         await retry_now(conn)  # the API key may be new
     tz = ZoneInfo(settings.collection_timezone)
-    ledger = SpendLedger(db, tz)
+    ledger = SpendLedger(db, OutboxPublisher(), tz)
     agent = create_agent(db, ledger, settings.openrouter_api_key)
     assessments = AssessmentService(
         db, agent, OutboxPublisher(), OutboxConsumer(db, "triage", JobCollected), tz

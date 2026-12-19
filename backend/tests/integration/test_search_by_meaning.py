@@ -16,6 +16,7 @@ from job_seeker.agent.openrouter_agent import (
     openrouter_models,
 )
 from job_seeker.agent.prices import PriceLimit
+from job_seeker.events import OutboxPublisher
 from job_seeker.jobs.embeddings import JobEmbedder
 from job_seeker.spending import SpendCapReached, SpendLedger
 from tests.integration.test_skills import Talk
@@ -65,7 +66,11 @@ class Embeddings:
         key = SecretStr("test")
         build = model.build if model else openrouter_models(key, client)
         return OpenRouterAgent(
-            db, SpendLedger(db, ART), build, price, openrouter_embeddings(key, client)
+            db,
+            SpendLedger(db, OutboxPublisher(), ART),
+            build,
+            price,
+            openrouter_embeddings(key, client),
         )
 
 
@@ -128,7 +133,7 @@ async def test_embedding_waits_longer_after_each_failure(db, embeddings) -> None
 async def test_an_embedding_of_unknown_cost_counts_as_the_most_it_could_be(db, embeddings) -> None:
     embeddings.without_usage = True
     await embeddings.agent(db).embed(["Games"])
-    spent = await SpendLedger(db, ART).today()
+    spent = await SpendLedger(db, OutboxPublisher(), ART).today()
     assert spent.today_usd == Decimal("0.00015")  # 5 bytes and the 10 tokens around them
 
 

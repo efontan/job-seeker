@@ -22,9 +22,10 @@ from job_seeker.api import (
     sources,
     spending,
 )
+from job_seeker.api.chat import SharedChat
 from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
-from job_seeker.conversations import Conversations
+from job_seeker.conversations import Channel, Conversations
 from job_seeker.db import create_database, read_versions
 from job_seeker.events import OutboxPublisher
 from job_seeker.manual_jobs import PageReader, UnreadableJob
@@ -55,6 +56,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        for shared in chats.values():
+            await shared.close()
         await db.dispose()
 
     app = FastAPI(title="Job Seeker", lifespan=lifespan)
@@ -65,13 +68,16 @@ def create_app(
     app.state.settings = settings
     app.state.db = db
     timezone = ZoneInfo(settings.collection_timezone)
-    ledger = SpendLedger(db, timezone)
+    ledger = SpendLedger(db, OutboxPublisher(), timezone)
     app.state.ledger = ledger
     app.state.agent = agent or create_agent(db, ledger, settings.openrouter_api_key)
     app.state.pages = pages or PageReader()
-    app.state.conversations = Conversations(
-        db, app.state.agent, app.state.pages, OutboxPublisher(), timezone
-    )
+    conversations = Conversations(db, app.state.agent, app.state.pages, OutboxPublisher(), timezone)
+    chats = {
+        channel: SharedChat(conversations, channel)
+        for channel in (Channel.DASHBOARD, Channel.PROFILE)
+    }
+    app.state.chats = chats
 
     @app.exception_handler(SpendCapReached)
     async def spend_cap_reached(_: Request, exc: SpendCapReached) -> JSONResponse:

@@ -38,7 +38,7 @@ class Talk(Pipeline):
         super().__init__(db)
         self.model = ScriptedModel()
         self.web = Web()
-        self.use(ReadingAgent(db, SpendLedger(db, ART), self.model.build, free))
+        self.use(ReadingAgent(db, SpendLedger(db, OutboxPublisher(), ART), self.model.build, free))
 
     def use(self, assistant: OpenRouterAgent) -> None:
         self.assistant = assistant
@@ -169,6 +169,20 @@ async def test_a_job_is_added_from_a_url_the_owner_wrote(talk) -> None:
     [added] = await talk.say(f"Add {URL} please", ("add_job", {"url": URL}))
     assert added["already_known"] is False
     assert [row["url"] for row in await talk.rows("SELECT url FROM listings")] == [URL]
+
+
+@pytest.mark.parametrize("given", [URL, URL.removeprefix("https://")])
+async def test_a_url_can_be_written_without_its_scheme(talk, given) -> None:
+    talk.web.pages[URL] = httpx.Response(200, html="<body>Platform Engineer</body>")
+    text = f"Add {URL.removeprefix('https://')}, please"
+    [added] = await talk.say(text, ("add_job", {"url": given}))
+    assert added["already_known"] is False
+    assert [row["url"] for row in await talk.rows("SELECT url FROM listings")] == [URL]
+
+
+async def test_part_of_a_host_name_is_not_what_the_owner_wrote(talk) -> None:
+    [refused] = await talk.say("Add my-jobs.test/1", ("add_job", {"url": "https://jobs.test/1"}))
+    assert "error" in refused
 
 
 async def test_a_url_that_the_owner_did_not_write_is_not_opened(talk) -> None:
