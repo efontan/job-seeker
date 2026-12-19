@@ -22,6 +22,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_NEW_JOBS_TOPIC_ID: ${TELEGRAM_NEW_JOBS_TOPIC_ID:-}
+      TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     ports:
       - "${API_PORT:-8347}:8000"
@@ -41,6 +45,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobseeker}:${POSTGRES_PASSWORD:-jobseeker}@db:5432/${POSTGRES_DB:-jobseeker}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_NEW_JOBS_TOPIC_ID: ${TELEGRAM_NEW_JOBS_TOPIC_ID:-}
+      TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
     depends_on:
       # The api runs migrations on start; wait for it.
       api:

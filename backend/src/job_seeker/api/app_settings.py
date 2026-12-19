@@ -23,6 +23,7 @@ class SettingsUpdate(BaseModel):
     daily_spend_cap_usd: Decimal | None = Field(None, ge=0, le=1000, decimal_places=2)
     daily_evaluation_limit: int | None = Field(None, ge=0, le=1_000_000)
     min_seniority: Seniority | Literal["none"] | None = None
+    notification_threshold: int | None = Field(None, ge=0, le=100)
     agent_model: ModelId | None = None
     triage_model: ModelId | None = None
     triage_min_profession: Threshold | None = None
@@ -40,6 +41,8 @@ def _settings_json(row: dict[str, Any], request: Request) -> dict[str, Any]:
         "daily_spend_cap_usd": float(row["daily_spend_cap_usd"]),
         "daily_evaluation_limit": row["daily_evaluation_limit"],
         "min_seniority": row["min_seniority"] or "none",
+        "notification_threshold": row["notification_threshold"],
+        "telegram_configured": config.telegram is not None,
         "agent_model": row["agent_model"],
         "triage_model": row["triage_model"],
         **{name: row[name] for name in TRIAGE_THRESHOLDS},

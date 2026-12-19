@@ -135,6 +135,13 @@ CREATE SEQUENCE public.listings_id_seq
 
 ALTER SEQUENCE public.listings_id_seq OWNED BY public.listings.id;
 
+CREATE TABLE public.match_notifications (
+    job_id integer NOT NULL,
+    queued_at timestamp with time zone DEFAULT now() NOT NULL,
+    retry_at timestamp with time zone DEFAULT '1970-01-01 00:00:00+00'::timestamp with time zone NOT NULL,
+    sent_at timestamp with time zone
+);
+
 CREATE TABLE public.model_calls (
     id bigint NOT NULL,
     operation character varying(50) NOT NULL,
@@ -195,6 +202,9 @@ CREATE TABLE public.settings (
     triage_pass real DEFAULT 0.6 NOT NULL,
     daily_evaluation_limit integer DEFAULT 1000 NOT NULL,
     min_seniority public.seniority DEFAULT 'senior'::public.seniority,
+    notification_threshold smallint DEFAULT 70 NOT NULL,
+    spend_cap_reached_on date,
+    CONSTRAINT ck_settings_notification_threshold CHECK (((notification_threshold >= 0) AND (notification_threshold <= 100))),
     CONSTRAINT ck_settings_single_row CHECK ((id = 1))
 );
 
@@ -294,6 +304,9 @@ ALTER TABLE ONLY public.listings
 ALTER TABLE ONLY public.listings
     ADD CONSTRAINT listings_source_id_external_id_key UNIQUE (source_id, external_id);
 
+ALTER TABLE ONLY public.match_notifications
+    ADD CONSTRAINT match_notifications_pkey PRIMARY KEY (job_id);
+
 ALTER TABLE ONLY public.model_calls
     ADD CONSTRAINT model_calls_pkey PRIMARY KEY (id);
 
@@ -333,6 +346,9 @@ ALTER TABLE ONLY public.listings
 
 ALTER TABLE ONLY public.listings
     ADD CONSTRAINT listings_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.sources(id);
+
+ALTER TABLE ONLY public.match_notifications
+    ADD CONSTRAINT match_notifications_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
 
 ALTER TABLE ONLY public.pending_assessments
     ADD CONSTRAINT pending_assessments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);

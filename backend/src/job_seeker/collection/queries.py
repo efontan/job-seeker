@@ -73,17 +73,20 @@ async def claim_next_run(conn: Connection, now: datetime) -> int | None:
     return row and row["id"]
 
 
-async def fail_interrupted_runs(conn: Connection, now: datetime) -> None:
-    """Runs left `running` by a worker that died will never finish."""
-    await execute(
+async def fail_interrupted_runs(conn: Connection, now: datetime) -> list[int]:
+    """Runs left `running` by a worker that died or failed will never finish. Returns their
+    ids."""
+    failed = await fetch_all(
         conn,
         """
         UPDATE collection_runs
         SET status = 'failed', finished_at = :now, stats = '{"error": "worker interrupted"}'
         WHERE status = 'running'
+        RETURNING id
         """,
         {"now": now},
     )
+    return [run["id"] for run in failed]
 
 
 async def finish_run(

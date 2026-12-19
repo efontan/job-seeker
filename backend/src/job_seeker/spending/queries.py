@@ -1,6 +1,6 @@
 """Queries over Model Calls and the spend cap."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +13,19 @@ async def read_cap(conn: Connection, *, lock: bool = False) -> Decimal:
         conn, f"SELECT daily_spend_cap_usd FROM settings {'FOR UPDATE' if lock else ''}"
     )
     return settings["daily_spend_cap_usd"]
+
+
+async def mark_cap_reached(conn: Connection, day: date) -> bool:
+    """False if it was already marked as reached that day."""
+    result = await execute(
+        conn,
+        """
+        UPDATE settings SET spend_cap_reached_on = :day
+        WHERE spend_cap_reached_on IS DISTINCT FROM CAST(:day AS date)
+        """,
+        {"day": day},
+    )
+    return result.rowcount > 0
 
 
 async def spent_since(conn: Connection, starts: datetime) -> Decimal:

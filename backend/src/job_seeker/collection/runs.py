@@ -6,6 +6,7 @@ from typing import Any
 
 from job_seeker.collection import queries
 from job_seeker.db import Connection
+from job_seeker.events import CollectionRunFinished, EventPublisher
 
 
 def next_scheduled_run(
@@ -32,3 +33,9 @@ def next_scheduled_run(
 async def request_run(conn: Connection, trigger: str, now: datetime) -> dict[str, Any]:
     """Request a run, or return the one already requested or running."""
     return await queries.active_run(conn) or await queries.add_run(conn, trigger, now)
+
+
+async def fail_interrupted_runs(conn: Connection, publisher: EventPublisher, now: datetime) -> None:
+    """Finish the runs that a worker left halfway, as failed."""
+    for run_id in await queries.fail_interrupted_runs(conn, now):
+        await publisher.publish(conn, CollectionRunFinished(run_id, "failed"))

@@ -39,6 +39,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
             daily_spend_cap_usd: Number(form.get("daily_spend_cap_usd")),
             daily_evaluation_limit: Number(form.get("daily_evaluation_limit")),
             min_seniority: form.get("min_seniority") as AppSettings["min_seniority"],
+            notification_threshold: Number(form.get("notification_threshold")),
             agent_model: String(form.get("agent_model")).trim(),
             triage_model: String(form.get("triage_model")).trim(),
             triage_min_profession: percent(form, "triage_min_profession"),
@@ -112,6 +113,24 @@ export function SettingsDialog({ close }: { close: () => void }) {
             </select>
             <span className="muted">
               Jobs certain to be below it are kept, but not assessed. When in doubt, they are.
+            </span>
+          </label>
+          <label>
+            Notification threshold
+            <input
+              type="number"
+              name="notification_threshold"
+              required
+              min="0"
+              max="100"
+              step="1"
+              defaultValue={settings.data.notification_threshold}
+            />
+            <span className="muted">
+              The lowest Match Score announced on Telegram.{" "}
+              {settings.data.telegram_configured
+                ? "A new one applies to later Evaluations."
+                : "Set the TELEGRAM_ values in .env and restart to use it."}
             </span>
           </label>
           <label>
