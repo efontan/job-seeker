@@ -40,7 +40,7 @@ def upgrade() -> None:
             job_id integer PRIMARY KEY REFERENCES jobs (id),
             profile_version_id integer NOT NULL REFERENCES profile_versions (id),
             model varchar(200) NOT NULL,
-            engineering real NOT NULL,
+            profession real NOT NULL,
             eligibility real NOT NULL,
             company_origin real NOT NULL,
             match real NOT NULL,
@@ -64,7 +64,7 @@ def upgrade() -> None:
             -- OpenRouter id of the decision model Triage uses.
             ADD COLUMN triage_model varchar(200) NOT NULL DEFAULT 'typesafe/jev-1.16',
             -- Triage rejects a Job with any probability below its minimum.
-            ADD COLUMN triage_min_engineering real NOT NULL DEFAULT 0.15,
+            ADD COLUMN triage_min_profession real NOT NULL DEFAULT 0.05,
             ADD COLUMN triage_min_eligibility real NOT NULL DEFAULT 0.2,
             ADD COLUMN triage_min_company_origin real NOT NULL DEFAULT 0.1,
             ADD COLUMN triage_min_match real NOT NULL DEFAULT 0.05,
@@ -75,11 +75,11 @@ def upgrade() -> None:
         CREATE VIEW triage_outcomes AS
             SELECT t.*,
                    CASE
-                       WHEN t.engineering < s.triage_min_engineering
+                       WHEN t.profession < s.triage_min_profession
                          OR t.eligibility < s.triage_min_eligibility
                          OR t.company_origin < s.triage_min_company_origin
                          OR t.match < s.triage_min_match THEN 'rejected'
-                       WHEN least(t.engineering, t.eligibility, t.company_origin, t.match)
+                       WHEN least(t.profession, t.eligibility, t.company_origin, t.match)
                             < s.triage_pass THEN 'borderline'
                        ELSE 'passed'
                    END AS outcome
@@ -92,7 +92,7 @@ def downgrade() -> None:
         DROP VIEW triage_outcomes;
         ALTER TABLE settings
             DROP COLUMN triage_model,
-            DROP COLUMN triage_min_engineering,
+            DROP COLUMN triage_min_profession,
             DROP COLUMN triage_min_eligibility,
             DROP COLUMN triage_min_company_origin,
             DROP COLUMN triage_min_match,

@@ -54,7 +54,7 @@ async def db(database_url: str) -> AsyncIterator[Database]:
         await execute(
             conn,
             "UPDATE settings SET collection_time = '09:00', daily_spend_cap_usd = DEFAULT,"
-            " agent_model = DEFAULT, triage_model = DEFAULT, triage_min_engineering = DEFAULT,"
+            " agent_model = DEFAULT, triage_model = DEFAULT, triage_min_profession = DEFAULT,"
             " triage_min_eligibility = DEFAULT, triage_min_company_origin = DEFAULT,"
             " triage_min_match = DEFAULT, triage_pass = DEFAULT",
         )

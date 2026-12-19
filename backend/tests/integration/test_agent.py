@@ -371,7 +371,7 @@ async def test_triage_asks_the_decision_model_for_probabilities(db, ledger) -> N
     probabilities, model_id = await agent.triage(JOB, PROFILE)
 
     assert model_id == "typesafe/jev-1.16"
-    assert probabilities.engineering == pytest.approx(0.1)
+    assert probabilities.profession == pytest.approx(0.1)
     assert probabilities.match == pytest.approx(0.4)
     [request] = requests
     assert {question["type"] for question in request["questions"].values()} == {"noul"}

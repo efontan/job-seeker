@@ -21,9 +21,10 @@ class JobContent:
 class TriageProbabilities(BaseModel):
     """How likely the answer to each question is yes."""
 
-    engineering: Probability = Field(
-        description="Is this a hands-on software engineering job (including data, machine "
-        "learning, infrastructure, QA automation or engineering leadership)?"
+    profession: Probability = Field(
+        description="Is this a job in the candidate's profession, the one their target roles and "
+        "technologies belong to? Yes for any specialty of that profession and for leading the "
+        "people who practice it, even if it is not one of the target roles."
     )
     eligibility: Probability = Field(
         description="Can someone living where the candidate lives take this job? Yes if it is "
@@ -61,10 +62,10 @@ class JobFacts(BaseModel):
         description="Country the Company is from, from the text or from knowing the Company. "
         "Null when not certain",
     )
-    work_intensity_signals: Items[Text] = Field(
+    work_life_balance: Items[Text] = Field(
         [],
-        description="Short quotes hinting how demanding the work is: on-call, long hours, "
-        "pace, or explicit balance",
+        description="Short quotes about work-life balance: flexible hours, time off, working "
+        "hours, on-call or pace",
     )
 
 

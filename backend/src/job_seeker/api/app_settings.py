@@ -11,7 +11,7 @@ from job_seeker.db import fetch_one
 router = APIRouter(prefix="/api/settings")
 
 TRIAGE_THRESHOLDS = (
-    "triage_min_engineering",
+    "triage_min_profession",
     "triage_min_eligibility",
     "triage_min_company_origin",
     "triage_min_match",
@@ -32,7 +32,7 @@ class SettingsUpdate(BaseModel):
     daily_spend_cap_usd: Decimal | None = Field(None, ge=0, le=1000, decimal_places=2)
     agent_model: ModelId | None = None
     triage_model: ModelId | None = None
-    triage_min_engineering: Threshold | None = None
+    triage_min_profession: Threshold | None = None
     triage_min_eligibility: Threshold | None = None
     triage_min_company_origin: Threshold | None = None
     triage_min_match: Threshold | None = None

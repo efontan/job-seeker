@@ -178,7 +178,7 @@ CREATE TABLE public.settings (
     daily_spend_cap_usd numeric(8,2) DEFAULT 1.00 NOT NULL,
     agent_model character varying(200) DEFAULT 'deepseek/deepseek-v4.1-flash'::character varying NOT NULL,
     triage_model character varying(200) DEFAULT 'typesafe/jev-1.16'::character varying NOT NULL,
-    triage_min_engineering real DEFAULT 0.15 NOT NULL,
+    triage_min_profession real DEFAULT 0.05 NOT NULL,
     triage_min_eligibility real DEFAULT 0.2 NOT NULL,
     triage_min_company_origin real DEFAULT 0.1 NOT NULL,
     triage_min_match real DEFAULT 0.05 NOT NULL,
@@ -209,7 +209,7 @@ CREATE TABLE public.triages (
     job_id integer NOT NULL,
     profile_version_id integer NOT NULL,
     model character varying(200) NOT NULL,
-    engineering real NOT NULL,
+    profession real NOT NULL,
     eligibility real NOT NULL,
     company_origin real NOT NULL,
     match real NOT NULL,
@@ -220,14 +220,14 @@ CREATE VIEW public.triage_outcomes AS
  SELECT t.job_id,
     t.profile_version_id,
     t.model,
-    t.engineering,
+    t.profession,
     t.eligibility,
     t.company_origin,
     t.match,
     t.created_at,
         CASE
-            WHEN ((t.engineering < s.triage_min_engineering) OR (t.eligibility < s.triage_min_eligibility) OR (t.company_origin < s.triage_min_company_origin) OR (t.match < s.triage_min_match)) THEN 'rejected'::text
-            WHEN (LEAST(t.engineering, t.eligibility, t.company_origin, t.match) < s.triage_pass) THEN 'borderline'::text
+            WHEN ((t.profession < s.triage_min_profession) OR (t.eligibility < s.triage_min_eligibility) OR (t.company_origin < s.triage_min_company_origin) OR (t.match < s.triage_min_match)) THEN 'rejected'::text
+            WHEN (LEAST(t.profession, t.eligibility, t.company_origin, t.match) < s.triage_pass) THEN 'borderline'::text
             ELSE 'passed'::text
         END AS outcome
    FROM (public.triages t

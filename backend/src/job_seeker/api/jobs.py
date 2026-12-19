@@ -73,7 +73,7 @@ JOB_DETAIL_COLUMNS = """
     j.description,
     CASE WHEN t.job_id IS NOT NULL THEN jsonb_build_object(
         'outcome', t.outcome,
-        'engineering', t.engineering,
+        'profession', t.profession,
         'eligibility', t.eligibility,
         'company_origin', t.company_origin,
         'match', t.match,

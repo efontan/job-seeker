@@ -32,7 +32,7 @@ export type JobFacts = {
   salary_currency: string | null;
   salary_period: string | null;
   company_origin: string | null;
-  work_intensity_signals: string[];
+  work_life_balance: string[];
 };
 
 export type Evaluation = {
@@ -45,7 +45,7 @@ export type Evaluation = {
 
 export type Triage = {
   outcome: "rejected" | "borderline" | "passed";
-  engineering: number;
+  profession: number;
   eligibility: number;
   company_origin: number;
   match: number;
@@ -112,7 +112,7 @@ export type AppSettings = {
 
 // Probabilities from 0 to 1.
 export type TriageThresholds = {
-  triage_min_engineering: number;
+  triage_min_profession: number;
   triage_min_eligibility: number;
   triage_min_company_origin: number;
   triage_min_match: number;

@@ -153,7 +153,7 @@ function Facts({ facts }: { facts: JobFacts }) {
     ["Hours", facts.timezone_requirements],
     ["Salary", salary(facts)],
     ["Origin", facts.company_origin ?? "Unknown"],
-    ["Intensity", facts.work_intensity_signals.join("; ")],
+    ["Work-life balance", facts.work_life_balance.join("; ")],
   ].filter(([, value]) => value);
   return (
     <>
@@ -176,8 +176,8 @@ function TriageResult({ triage, evaluated }: { triage: Triage; evaluated: boolea
       {/* Once evaluated, the Evaluation is what counts. */}
       <h2>Triage{!evaluated && `: ${triage.outcome}`}</h2>
       <dl>
-        <dt>Engineering role</dt>
-        <dd>{formatPercent(triage.engineering)}</dd>
+        <dt>Same profession</dt>
+        <dd>{formatPercent(triage.profession)}</dd>
         <dt>Eligibility</dt>
         <dd>{formatPercent(triage.eligibility)}</dd>
         <dt>Company origin</dt>

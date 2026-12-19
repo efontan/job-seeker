@@ -15,7 +15,7 @@ from job_seeker.spending import SpendCapReached, Spending
 
 pytestmark = pytest.mark.integration
 
-PASS = TriageProbabilities(engineering=0.99, eligibility=0.9, company_origin=0.8, match=0.7)
+PASS = TriageProbabilities(profession=0.99, eligibility=0.9, company_origin=0.8, match=0.7)
 BORDERLINE = PASS.model_copy(update={"eligibility": 0.4})
 REJECT = PASS.model_copy(update={"eligibility": 0.05})
 

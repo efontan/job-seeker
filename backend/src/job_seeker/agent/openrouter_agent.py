@@ -31,7 +31,7 @@ REQUEST_TIMEOUT_SECONDS = 120
 MAX_OUTPUT_TOKENS = 16_000
 
 DRAFT_PROFILE = """\
-You turn what a software engineer writes about themselves into a structured Profile used to
+You turn what a person writes about themselves into a structured Profile used to
 match them with jobs.
 
 - Start from the current Profile and return it complete, updated with the new text. Keep
@@ -44,8 +44,8 @@ match them with jobs.
 
 
 EVALUATE = """\
-You assess whether a job is right for a candidate, a software engineer. You get their Profile
-and the Job as its employer published it.
+You assess whether a job is right for a candidate. You get their Profile and the Job as its
+employer published it.
 
 - Fill in the facts only with what the Job says; leave out what it does not. The Company's
   origin is the exception: use what you know of the Company when you are certain which one it is.
@@ -117,7 +117,7 @@ class OpenRouterAgent:
 
     async def draft_profile(self, text: str, current: Profile) -> Profile:
         prompt = (
-            f"Current Profile:\n{current.model_dump_json()}\n\nNew text from the engineer:\n{text}"
+            f"Current Profile:\n{current.model_dump_json()}\n\nNew text from the candidate:\n{text}"
         )
         profile, _ = await self._run("draft_profile", DRAFT_PROFILE, prompt, Profile)
         return profile

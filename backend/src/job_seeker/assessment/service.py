@@ -163,12 +163,12 @@ class AssessmentService:
                 conn,
                 """
                 INSERT INTO triages (job_id, profile_version_id, model,
-                                     engineering, eligibility, company_origin, match)
+                                     profession, eligibility, company_origin, match)
                 VALUES (:job_id, :version_id, :model,
-                        :engineering, :eligibility, :company_origin, :match)
+                        :profession, :eligibility, :company_origin, :match)
                 ON CONFLICT (job_id) DO UPDATE
                 SET profile_version_id = excluded.profile_version_id, model = excluded.model,
-                    engineering = excluded.engineering, eligibility = excluded.eligibility,
+                    profession = excluded.profession, eligibility = excluded.eligibility,
                     company_origin = excluded.company_origin, match = excluded.match,
                     created_at = excluded.created_at
                 """,

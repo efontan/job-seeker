@@ -61,7 +61,7 @@ The owner's structured description of themselves as a candidate: experience, tec
 _Avoid_: CV, resume, user
 
 **Triage**:
-A fast, cheap first assessment of every new Job that gives probabilities for: engineering role, Eligibility, Company origin, and likely match. Only Jobs that pass Triage get an Evaluation.
+A fast, cheap first assessment of every new Job that gives probabilities for: same profession as the Profile, Eligibility, Company origin, and likely match. Only Jobs that pass Triage get an Evaluation.
 _Avoid_: Pre-screen, classification
 
 **Evaluation**:

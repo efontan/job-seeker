@@ -4,7 +4,7 @@ import { ErrorMessage, Modal } from "./components";
 import { formatUsd } from "./format";
 
 const THRESHOLDS: [keyof TriageThresholds, string][] = [
-  ["triage_min_engineering", "Engineering role"],
+  ["triage_min_profession", "Same profession"],
   ["triage_min_eligibility", "Eligibility"],
   ["triage_min_company_origin", "Company origin"],
   ["triage_min_match", "Likely match"],
@@ -38,7 +38,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
             daily_spend_cap_usd: Number(form.get("daily_spend_cap_usd")),
             agent_model: String(form.get("agent_model")).trim(),
             triage_model: String(form.get("triage_model")).trim(),
-            triage_min_engineering: percent(form, "triage_min_engineering"),
+            triage_min_profession: percent(form, "triage_min_profession"),
             triage_min_eligibility: percent(form, "triage_min_eligibility"),
             triage_min_company_origin: percent(form, "triage_min_company_origin"),
             triage_min_match: percent(form, "triage_min_match"),

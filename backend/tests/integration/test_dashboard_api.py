@@ -239,7 +239,7 @@ async def _assess(db, jobs) -> None:
             await execute(
                 conn,
                 """
-                INSERT INTO triages (job_id, profile_version_id, model, engineering,
+                INSERT INTO triages (job_id, profile_version_id, model, profession,
                                      eligibility, company_origin, match)
                 VALUES (:id, 1, 'm', 0.9, :eligibility, 0.9, 0.9)
                 """,
