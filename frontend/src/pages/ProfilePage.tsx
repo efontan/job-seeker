@@ -7,7 +7,7 @@ import { capitalize, formatDateTime } from "../format";
 const SENIORITIES = ["junior", "semi_senior", "senior", "staff", "principal"];
 const PROFICIENCIES = ["basic", "proficient", "expert"];
 const LANGUAGE_LEVELS = ["basic", "intermediate", "advanced", "native"];
-const WORK_INTENSITIES = ["low", "moderate", "high", "grind"];
+const WORK_LIFE_BALANCES = ["high", "moderate", "low", "poor"];
 const label = (value: string) => capitalize(value.replace("_", " "));
 
 export function ProfilePage() {
@@ -101,18 +101,25 @@ function ReEvaluate() {
     mutationFn: api.reEvaluate,
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["assessments"] }),
   });
-  const { outdated = 0, pending = 0 } = assessments.data ?? {};
-  if (outdated === 0 && pending === 0) return <ErrorMessage error={assessments.error} />;
+  const { outdated = 0, outdated_older: older = 0, pending = 0 } = assessments.data ?? {};
+  if (outdated === 0 && older === 0 && pending === 0) return <ErrorMessage error={assessments.error} />;
   return (
     <section className="draft" aria-label="Evaluations">
       <p role="status">
         {outdated > 0 &&
           `${outdated.toLocaleString("en")} open ${outdated === 1 ? "Job was" : "Jobs were"} assessed against an older Profile Version. `}
+        {older > 0 &&
+          `${older.toLocaleString("en")} ${outdated > 0 ? "more " : ""}posted over 14 days ago ${older === 1 ? "was" : "were"} assessed against an older Profile Version. `}
         {pending > 0 && `${pending.toLocaleString("en")} waiting for Evaluation.`}
       </p>
       {outdated > 0 && (
-        <button disabled={reEvaluate.isPending} onClick={() => reEvaluate.mutate()}>
+        <button disabled={reEvaluate.isPending} onClick={() => reEvaluate.mutate(false)}>
           Re-evaluate
+        </button>
+      )}
+      {older > 0 && (
+        <button disabled={reEvaluate.isPending} onClick={() => reEvaluate.mutate(true)}>
+          Re-evaluate older Jobs
         </button>
       )}
       <ErrorMessage error={reEvaluate.error} />
@@ -289,10 +296,10 @@ function ProfileFields(props: { profile: Profile; change: (part: Partial<Profile
             />
           </label>
           <Choice
-            name="Highest Work Intensity you accept"
-            options={WORK_INTENSITIES}
-            value={profile.work_intensity_tolerance}
-            change={(work_intensity_tolerance) => change({ work_intensity_tolerance })}
+            name="Lowest Work-Life Balance you accept"
+            options={WORK_LIFE_BALANCES}
+            value={profile.min_work_life_balance}
+            change={(min_work_life_balance) => change({ min_work_life_balance })}
           />
         </div>
       </section>

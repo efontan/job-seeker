@@ -7,7 +7,7 @@ import pytest
 
 from job_seeker.agent import AgentError, AgentNotConfigured
 from job_seeker.assessment.models import Evaluation, JobContent, JobFacts, TriageProbabilities
-from job_seeker.assessment.queries import queue_outdated, retry_now
+from job_seeker.assessment.queries import queue_outdated, request_evaluation, retry_now
 from job_seeker.assessment.service import AssessmentService
 from job_seeker.db import Database, execute, fetch_all, fetch_one
 from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher
@@ -64,6 +64,7 @@ class Pipeline:
             self.agent,
             OutboxPublisher(),
             OutboxConsumer(db, "triage", JobCollected),
+            UTC,
             lambda: self.now,
         )
 
@@ -77,12 +78,20 @@ class Pipeline:
                     ON CONFLICT (normalized_name) DO UPDATE SET name = 'Acme' RETURNING id
                 )
                 INSERT INTO jobs (identity_hash, company_id, title, location, description,
-                                  first_seen_at, last_seen_at, closed_at, application_status)
+                                  first_seen_at, last_seen_at, posted_at, closed_at,
+                                  application_status, is_manual)
                 SELECT :title, id, :title, 'Remote (LATAM)', '<p>Python</p>', now(), now(),
-                       :closed_at, :application_status
+                       :posted_at, :closed_at, :application_status, :is_manual
                 FROM company RETURNING id
                 """,
-                {"title": title, "closed_at": None, "application_status": None, **columns},
+                {
+                    "title": title,
+                    "posted_at": None,
+                    "closed_at": None,
+                    "application_status": None,
+                    "is_manual": False,
+                    **columns,
+                },
             )
             await OutboxPublisher().publish(conn, JobCollected(job["id"]))
         return job["id"]
@@ -99,9 +108,35 @@ class Pipeline:
         rows = await self.rows("SELECT job_id FROM evaluations ORDER BY job_id")
         return [row["job_id"] for row in rows]
 
-    async def reevaluate(self) -> int:
+    async def reevaluate(self, *, older: bool = False) -> int:
         async with self.db.begin() as conn:
-            return await queue_outdated(conn)
+            return await queue_outdated(conn, self.now, older=older)
+
+    async def request(self, job_id: int) -> bool:
+        async with self.db.begin() as conn:
+            return await request_evaluation(conn, job_id)
+
+    async def list_on_sources(self, job_id: int, *levels: str | None) -> None:
+        """Give the Job a Listing with each of these certain levels."""
+        async with self.db.begin() as conn:
+            for n, level in enumerate(levels):
+                await execute(
+                    conn,
+                    """
+                    WITH source AS (
+                        INSERT INTO sources (kind, name) VALUES (:kind, :kind)
+                        ON CONFLICT (name) DO UPDATE SET kind = :kind RETURNING id
+                    )
+                    INSERT INTO listings (job_id, source_id, external_id, url, raw, seniority,
+                                          first_seen_at, last_seen_at)
+                    SELECT :job_id, id, CAST(:job_id AS text), 'https://x.test', '{}',
+                           CAST(:level AS seniority), now(), now() FROM source
+                    """,
+                    {"kind": f"source {n}", "job_id": job_id, "level": level},
+                )
+
+    def titles(self, step: str = "evaluate") -> list[str]:
+        return [title for called, title in self.agent.calls if called == step]
 
     async def execute(self, sql: str) -> None:
         async with self.db.begin() as conn:
@@ -301,7 +336,7 @@ async def test_a_consumer_never_skips_an_event_committed_late(pipeline) -> None:
 
 
 async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) -> None:
-    for n in range(12):
+    for n in range(40):
         await pipeline.collect(f"Job {n}")
     triage = pipeline.agent.triage
 
@@ -314,7 +349,7 @@ async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) ->
     pipeline.agent.triage = triage_while_the_owner_adds_a_job
     await pipeline.service.run_pending()
     titles = [title for step, title in pipeline.agent.calls if step == "evaluate"]
-    assert titles.index("Manual") < 5
+    assert titles.index("Manual") < 20
 
 
 async def test_retry_now_ends_every_wait(pipeline) -> None:
@@ -326,3 +361,173 @@ async def test_retry_now_ends_every_wait(pipeline) -> None:
         await retry_now(conn)
     await pipeline.service.run_pending()
     assert await pipeline.evaluated() == [job_id]
+
+
+OLD = timedelta(days=15)
+
+
+async def test_old_jobs_are_not_assessed_on_their_own(pipeline) -> None:
+    await pipeline.collect("Old", posted_at=pipeline.now - OLD)
+    await pipeline.collect("Recent", posted_at=pipeline.now - timedelta(days=13))
+    await pipeline.collect("Undated")  # counts from when it was found
+    await pipeline.collect("Old, by hand", posted_at=pipeline.now - OLD, is_manual=True)
+    await pipeline.collect("Old, saved", posted_at=pipeline.now - OLD, application_status="saved")
+    await pipeline.service.run_pending()
+    assert sorted(pipeline.titles()) == ["Old, by hand", "Old, saved", "Recent", "Undated"]
+    assert "Old" not in pipeline.titles("triage")
+
+
+async def test_only_jobs_certainly_below_the_minimum_seniority_are_skipped(pipeline) -> None:
+    for title, levels in {
+        "Semi senior": ["semi_senior"],
+        "Senior": ["senior"],
+        "Unknown": [None],
+        "One Source is not certain": ["junior", None],
+        "One Source says more": ["junior", "lead"],
+        "No Listings": [],
+    }.items():
+        await pipeline.list_on_sources(await pipeline.collect(title), *levels)
+    await pipeline.service.run_pending()
+    skipped = ["Semi senior"]
+    assert sorted(pipeline.titles()) == [
+        "No Listings",
+        "One Source is not certain",
+        "One Source says more",
+        "Senior",
+        "Unknown",
+    ]
+
+    # A lower minimum lets them in by themselves.
+    pipeline.agent.calls.clear()
+    await pipeline.execute("UPDATE settings SET min_seniority = 'semi_senior'")
+    await pipeline.service.run_pending()
+    assert pipeline.titles() == skipped
+
+
+async def test_the_daily_limit_holds_evaluations_until_the_next_day(pipeline, monkeypatch) -> None:
+    monkeypatch.setattr("job_seeker.assessment.service.CONCURRENT_JOBS", 1)  # a fixed order
+    await pipeline.execute("UPDATE settings SET daily_evaluation_limit = 3")
+    evaluate = pipeline.agent.evaluate
+
+    async def recorded(job, profile):
+        async with pipeline.db.begin() as conn:
+            await execute(
+                conn,
+                "INSERT INTO model_calls (operation, model, cost_usd, created_at)"
+                " VALUES ('evaluate', 'm', 0, :now)",
+                {"now": pipeline.now},
+            )
+        return await evaluate(job, profile)
+
+    pipeline.agent.evaluate = recorded
+    pipeline.now = pipeline.now.replace(hour=12)
+    for n in range(8):
+        await pipeline.collect(f"Job {n}")
+    await pipeline.service.run_pending()
+    assert len(pipeline.titles("triage")) == 8  # Triage has no limit
+    assert pipeline.titles() == ["Job 7", "Job 6", "Job 5"]  # the newest first
+
+    # What the owner asks for does not wait, but counts.
+    await pipeline.collect("By hand", is_manual=True)
+    await pipeline.service.run_pending()
+    assert pipeline.titles()[3:] == ["By hand"]
+
+    pipeline.now += timedelta(days=1)
+    await pipeline.service.run_pending()
+    assert pipeline.titles()[4:] == ["Job 4", "Job 3", "Job 2"]
+
+
+async def test_a_requested_evaluation_ignores_filters_limit_and_triage(pipeline) -> None:
+    await pipeline.execute("UPDATE settings SET daily_evaluation_limit = 0")
+    pipeline.agent.triages = {"Rejected": REJECT}
+    rejected = await pipeline.collect("Rejected")
+    junior = await pipeline.collect("Junior", posted_at=pipeline.now - OLD)
+    await pipeline.list_on_sources(junior, "junior")
+    dismissed = await pipeline.collect("Dismissed", application_status="dismissed")
+    await pipeline.service.run_pending()
+    assert pipeline.titles() == []
+
+    assert await pipeline.request(rejected)
+    assert await pipeline.request(junior)
+    assert not await pipeline.request(dismissed)
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == [rejected, junior]
+    assert pipeline.titles("triage") == ["Rejected"]
+
+
+async def test_older_jobs_are_re_evaluated_apart_and_last(pipeline, monkeypatch) -> None:
+    monkeypatch.setattr("job_seeker.assessment.service.CONCURRENT_JOBS", 1)  # a fixed order
+    for title, columns in {
+        "Recent": {},
+        "Applied": {"application_status": "applied"},
+        "Older": {},
+        "Older junior": {},
+    }.items():
+        await pipeline.collect(title, **columns)
+    await pipeline.collect("Never assessed", posted_at=pipeline.now - OLD)
+    await pipeline.service.run_pending()
+    await pipeline.execute(
+        "UPDATE jobs SET posted_at = now() - interval '20 days' WHERE title <> 'Recent'"
+    )
+    [junior] = await pipeline.rows("SELECT id FROM jobs WHERE title = 'Older junior'")
+    await pipeline.list_on_sources(junior["id"], "junior")
+    await pipeline.save_profile(target_roles=["Platform"])
+    pipeline.agent.calls.clear()
+
+    assert await pipeline.reevaluate(older=True) == 1
+    assert await pipeline.reevaluate() == 2
+    await pipeline.service.run_pending()
+    assert pipeline.titles() == ["Applied", "Recent", "Older"]
+
+
+async def test_a_slow_evaluation_holds_up_nothing_else(pipeline) -> None:
+    await pipeline.collect("Slow")
+    for n in range(25):
+        await pipeline.collect(f"Job {n}")
+    evaluate = pipeline.agent.evaluate
+    others_done = asyncio.Event()
+
+    async def evaluate_slowly(job, profile):
+        if job.title == "Slow":
+            await asyncio.wait_for(others_done.wait(), 5)
+        answer = await evaluate(job, profile)
+        if len(pipeline.titles()) == 25:
+            others_done.set()
+        return answer
+
+    pipeline.agent.evaluate = evaluate_slowly
+    # First in the queue, so the rest has to overtake it.
+    await pipeline.execute("UPDATE jobs SET is_manual = true WHERE title = 'Slow'")
+    await pipeline.service.run_pending()
+    assert len(await pipeline.evaluated()) == 26
+    assert pipeline.titles()[-1] == "Slow"
+
+
+async def test_the_daily_limit_is_exact_with_jobs_at_the_same_time(pipeline) -> None:
+    await pipeline.execute("UPDATE settings SET daily_evaluation_limit = 13")
+    evaluate = pipeline.agent.evaluate
+
+    async def recorded_late(job, profile):
+        await asyncio.sleep(0.01)
+        async with pipeline.db.begin() as conn:
+            await execute(
+                conn,
+                "INSERT INTO model_calls (operation, model, cost_usd, created_at)"
+                " VALUES ('evaluate', 'm', 0, :now)",
+                {"now": pipeline.now},
+            )
+        return await evaluate(job, profile)
+
+    pipeline.agent.evaluate = recorded_late
+    for n in range(30):
+        await pipeline.collect(f"Job {n}")
+    await pipeline.service.run_pending()
+    assert len(pipeline.titles()) == 13
+
+
+async def test_when_every_job_fails_the_rest_is_left_for_later(pipeline) -> None:
+    for n in range(40):
+        await pipeline.collect(f"Job {n}")
+    pipeline.agent.triages = {f"Job {n}": AgentError("The model is down") for n in range(40)}
+    await pipeline.service.run_pending()
+    assert len(pipeline.agent.calls) < 40

@@ -36,6 +36,7 @@ async def test_getonboard_parses_jobs_and_uses_programming_category() -> None:
     assert job.title == "Technical Lead IA (Cloud AWS, Arquitectura & Desarrollo)"
     assert job.company == "CoyanServices"
     assert job.location == "Remote (CL)"  # remote within the company's country
+    assert job.seniority == "lead"  # labelled Senior, titled Lead
     assert job.url.startswith("https://www.getonbrd.com/jobs/")
     assert job.posted_at == datetime.fromtimestamp(1797463867, UTC)
     assert job.description
@@ -49,6 +50,7 @@ async def test_himalayas_summarizes_location_restrictions_and_dedupes_queries() 
     # Two default queries return the same fixture: Jobs are deduplicated by guid.
     assert len(requests) == 2
     assert all(r.url.params["country"] == "AR" for r in requests)
+    assert all(r.url.params["ai_training"] == "hide" for r in requests)
     assert len(jobs) == 4
     by_title = {j.title: j for j in jobs}
     assert (
@@ -57,6 +59,9 @@ async def test_himalayas_summarizes_location_restrictions_and_dedupes_queries() 
     multi = next(j for j in jobs if j.title.startswith("Integration Engineer"))
     assert multi.location.startswith("Remote (") and "countries" in multi.location
     assert multi.url.startswith("https://himalayas.app/")
+    # Only its label names a level, and theirs are not certain.
+    labelled = next(j for j in jobs if j.raw["seniority"] == ["Mid-level"])
+    assert labelled.seniority is None
 
 
 async def test_jobicy_parses_jobs_and_sends_latam_filters() -> None:
@@ -70,6 +75,7 @@ async def test_jobicy_parses_jobs_and_sends_latam_filters() -> None:
     job = jobs[0]
     assert job.external_id == "163048"
     assert job.location == "Remote (Brazil)"
+    assert job.seniority in ("senior", "lead")
     assert job.posted_at is not None and job.posted_at.tzinfo is not None
     # Extra spaces in the feed's geo list are collapsed.
     assert any(j.location == "Remote (LATAM, Canada, Europe)" for j in jobs)

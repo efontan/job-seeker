@@ -17,7 +17,13 @@ export type Listing = {
   gone_at: string | null;
 };
 
-export const ELIGIBILITIES = ["eligible", "pending", "ineligible", "triage_rejected"] as const;
+export const ELIGIBILITIES = [
+  "eligible",
+  "pending",
+  "ineligible",
+  "triage_rejected",
+  "skipped",
+] as const;
 export type Eligibility = (typeof ELIGIBILITIES)[number];
 
 export type JobFacts = {
@@ -34,6 +40,9 @@ export type JobFacts = {
   company_origin: string | null;
   work_life_balance: string[];
 };
+
+export const SENIORITIES = ["junior", "semi_senior", "senior", "lead"] as const;
+export type Seniority = (typeof SENIORITIES)[number];
 
 export type Evaluation = {
   match_score: number;
@@ -62,6 +71,8 @@ export type Job = {
   is_manual: boolean;
   application_status: ApplicationStatus | null;
   eligibility: Eligibility;
+  skip_reason: "too_old" | "below_min_seniority" | null;
+  seniority: Seniority | null; // only when certain
   evaluation: Evaluation | null;
   listings: Listing[];
 };
@@ -105,6 +116,8 @@ export type AppSettings = {
   collection_time: string;
   collection_timezone: string;
   daily_spend_cap_usd: number;
+  daily_evaluation_limit: number;
+  min_seniority: Seniority | "none";
   agent_model: string;
   agent_configured: boolean;
   triage_model: string;
@@ -119,7 +132,13 @@ export type TriageThresholds = {
   triage_pass: number;
 };
 
-export type Assessments = { pending: number; outdated: number };
+export type Assessments = {
+  pending: number;
+  outdated: number;
+  outdated_older: number;
+  evaluations_today: number;
+  daily_evaluation_limit: number;
+};
 
 export type Profile = {
   summary: string;
@@ -133,7 +152,7 @@ export type Profile = {
   company_preferences: string;
   salary_expectations: string;
   languages: { name: string; level: string }[];
-  work_intensity_tolerance: string | null;
+  min_work_life_balance: string | null;
   dealbreakers: string[];
   eligibility: { remote_regions: string[]; hybrid_city: string; company_origins: string[] };
 };
@@ -169,7 +188,9 @@ export const api = {
   addManualJob: (job: { url?: string; text?: string }) =>
     request<{ id: number; created: boolean }>("/api/jobs/manual", "POST", job),
   assessments: () => request<Assessments>("/api/assessments"),
-  reEvaluate: () => request<{ queued: number }>("/api/assessments/re-evaluate", "POST"),
+  reEvaluate: (older: boolean) =>
+    request<{ queued: number }>(`/api/assessments/re-evaluate?older=${older}`, "POST"),
+  evaluateJob: (id: number) => request<{ queued: boolean }>(`/api/jobs/${id}/evaluate`, "POST"),
   sources: () => request<Source[]>("/api/sources"),
   setSourceEnabled: (id: number, enabled: boolean) =>
     request<Source>(`/api/sources/${id}`, "PATCH", { enabled }),

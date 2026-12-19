@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import DOMPurify from "dompurify";
 import { Fragment, useMemo } from "react";
 import { Link, useLocation, useParams } from "react-router";
@@ -99,12 +99,14 @@ export function JobPage() {
   );
 }
 
-/** Whether the worker will get to this Job. */
-const isWaiting = (job: JobDetail) =>
-  job.eligibility === "pending" &&
+/** Whether a Job can be evaluated at all. */
+const isAssessable = (job: JobDetail) =>
   !job.closed_at &&
   job.application_status !== "dismissed" &&
   job.application_status !== "rejected";
+
+/** Whether the worker will get to this Job. */
+const isWaiting = (job: JobDetail) => job.eligibility === "pending" && isAssessable(job);
 
 function Assessment({ job }: { job: JobDetail }) {
   return (
@@ -122,15 +124,41 @@ function Assessment({ job }: { job: JobDetail }) {
         <p className="muted">
           {job.eligibility === "triage_rejected"
             ? "One of its Triage probabilities is below the limits in Settings."
-            : isWaiting(job)
-              ? "Waiting for Evaluation. It needs a saved Profile, an OpenRouter key, and room under today's spend cap."
-              : "Closed, Dismissed and Rejected Jobs are not evaluated."}
+            : !isAssessable(job)
+              ? "Closed, Dismissed and Rejected Jobs are not evaluated."
+              : job.eligibility === "skipped"
+                ? "Left out by the age or seniority limits, so no AI has looked at it."
+                : "Waiting for Evaluation. It needs a saved Profile, an OpenRouter key, and room under today's spend cap and limit of Evaluations."}
         </p>
+      )}
+      {isAssessable(job) && ["skipped", "triage_rejected"].includes(job.eligibility) && (
+        <EvaluateAnyway job={job} />
       )}
       {job.assessment_error && (
         <p className="error">The last attempt failed and will be repeated: {job.assessment_error}</p>
       )}
     </section>
+  );
+}
+
+function EvaluateAnyway({ job }: { job: JobDetail }) {
+  const queryClient = useQueryClient();
+  const evaluate = useMutation({
+    mutationFn: () => api.evaluateJob(job.id),
+    onSuccess: () =>
+      Promise.all(
+        ["job", "jobs", "assessments"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      ),
+  });
+  return (
+    <>
+      <button disabled={evaluate.isPending} onClick={() => evaluate.mutate()}>
+        Evaluate anyway
+      </button>
+      <ErrorMessage error={evaluate.error} />
+    </>
   );
 }
 

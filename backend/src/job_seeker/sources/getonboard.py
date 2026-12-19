@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from job_seeker.seniority import certain_seniority
 from job_seeker.sources.base import FetchedJob, get_json
 
 API = "https://www.getonbrd.com/api/v0"
@@ -15,6 +16,8 @@ DEFAULT_CATEGORIES = [
     "machine-learning-ai",
 ]
 MAX_PAGES = 20
+# Their /seniorities endpoint. The employer picks one, so it can be relied on.
+SENIORITIES = {1: "entry level", 2: "junior", 3: "semi senior", 4: "senior", 5: "expert"}
 
 
 class GetOnBoardAdapter:
@@ -47,6 +50,11 @@ def _location(attrs: dict[str, Any], company_country: str | None) -> str:
     return f"Hybrid ({places})" if modality == "hybrid" else places
 
 
+def _seniority_labels(attrs: dict[str, Any]) -> list[str]:
+    level = (attrs.get("seniority") or {}).get("data")
+    return [SENIORITIES.get(int(level["id"]), "unknown")] if level else []
+
+
 def _parse(item: dict[str, Any]) -> FetchedJob:
     attrs = item["attributes"]
     company = attrs["company"]["data"]["attributes"]
@@ -61,4 +69,5 @@ def _parse(item: dict[str, Any]) -> FetchedJob:
         description="\n".join(s for s in sections if s),
         posted_at=datetime.fromtimestamp(published, UTC) if published else None,
         raw=item,
+        seniority=certain_seniority(attrs["title"], _seniority_labels(attrs), labels_suffice=True),
     )

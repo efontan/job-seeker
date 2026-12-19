@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 from job_seeker.api.dependencies import Db
 from job_seeker.application_status import ApplicationStatus
+from job_seeker.assessment.queries import request_evaluation
 from job_seeker.db import is_storable
 from job_seeker.events import OutboxPublisher
 from job_seeker.jobs import queries
@@ -50,10 +51,21 @@ async def list_jobs(db: Db, filters: Annotated[JobFilters, Query()]) -> dict[str
 @router.get("/{job_id}")
 async def read_job(job_id: int, db: Db) -> dict[str, Any]:
     async with db.begin() as conn:
-        job = await queries.read_job(conn, job_id)
+        job = await queries.read_job(conn, job_id, datetime.now(UTC))
     if job is None:
         raise HTTPException(404, "Job not found")
     return job
+
+
+@router.post("/{job_id}/evaluate", status_code=202)
+async def evaluate_job(job_id: int, db: Db) -> dict[str, bool]:
+    """Have the worker evaluate this Job even if filters, limits or Triage leave it out."""
+    async with db.begin() as conn:
+        if not await request_evaluation(conn, job_id):
+            raise HTTPException(
+                409, "Only open Jobs that are not Dismissed or Rejected are evaluated"
+            )
+    return {"queued": True}
 
 
 @router.post("/application-status")

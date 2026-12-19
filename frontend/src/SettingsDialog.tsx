@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type TriageThresholds } from "./api";
+import { SENIORITIES, api, type AppSettings, type TriageThresholds } from "./api";
 import { ErrorMessage, Modal } from "./components";
-import { formatUsd } from "./format";
+import { formatLabel, formatUsd } from "./format";
 
 const THRESHOLDS: [keyof TriageThresholds, string][] = [
   ["triage_min_profession", "Same profession"],
@@ -15,6 +15,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const spending = useQuery({ queryKey: ["spending"], queryFn: api.spending });
+  const assessments = useQuery({ queryKey: ["assessments"], queryFn: api.assessments });
   const save = useMutation({
     mutationFn: api.saveSettings,
     onSuccess: (saved) => {
@@ -36,6 +37,8 @@ export function SettingsDialog({ close }: { close: () => void }) {
           save.mutate({
             collection_time: String(form.get("collection_time")),
             daily_spend_cap_usd: Number(form.get("daily_spend_cap_usd")),
+            daily_evaluation_limit: Number(form.get("daily_evaluation_limit")),
+            min_seniority: form.get("min_seniority") as AppSettings["min_seniority"],
             agent_model: String(form.get("agent_model")).trim(),
             triage_model: String(form.get("triage_model")).trim(),
             triage_min_profession: percent(form, "triage_min_profession"),
@@ -78,6 +81,37 @@ export function SettingsDialog({ close }: { close: () => void }) {
               {spending.data &&
                 `${formatUsd(spending.data.today_usd)} spent today${spending.data.paused ? ", so AI work is paused" : ""}. `}
               AI work pauses at the cap and resumes the next day.
+            </span>
+          </label>
+          <label>
+            Daily limit of Evaluations
+            <input
+              type="number"
+              name="daily_evaluation_limit"
+              required
+              min="0"
+              max="1000000"
+              step="1"
+              defaultValue={settings.data.daily_evaluation_limit}
+            />
+            <span className="muted">
+              {assessments.data &&
+                `${assessments.data.evaluations_today.toLocaleString("en")} made today. `}
+              The rest wait for the next day. Jobs you add or ask for count, but never wait.
+            </span>
+          </label>
+          <label>
+            Minimum seniority
+            <select name="min_seniority" defaultValue={settings.data.min_seniority}>
+              <option value="none">No minimum</option>
+              {SENIORITIES.map((level) => (
+                <option key={level} value={level}>
+                  {formatLabel(level)}
+                </option>
+              ))}
+            </select>
+            <span className="muted">
+              Jobs certain to be below it are kept, but not assessed. When in doubt, they are.
             </span>
           </label>
           <label>

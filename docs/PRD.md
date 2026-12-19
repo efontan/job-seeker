@@ -4,7 +4,7 @@ Status: v1 draft, 2026-12-18. This document is the north star for development. V
 
 ## 1. Problem
 
-Finding good software engineering Jobs open to someone in Argentina means checking many boards by hand every day, mentally filtering out roles that are not really open to Argentina/LATAM, and researching each Company separately to judge whether it is worth applying and how intense the work would be. LinkedIn has the coverage but no free API, and its signal-to-noise is poor.
+Finding good software engineering Jobs open to someone in Argentina means checking many boards by hand every day, mentally filtering out roles that are not really open to Argentina/LATAM, and researching each Company separately to judge whether it is worth applying and what its work-life balance is like. LinkedIn has the coverage but no free API, and its signal-to-noise is poor.
 
 ## 2. Goal
 
@@ -15,7 +15,7 @@ A personal, self-hosted system that every day collects new software engineering 
 - Every morning, new Eligible Jobs from all enabled Sources are in the dashboard by 09:30 Argentina time with no manual work.
 - The same Job seen on several Sources appears once.
 - Matched Jobs reach Telegram with enough context (Match Score, rationale, salary, link) to decide in seconds whether to open them.
-- The owner can answer "is this Company a good place to work, and how intense is it?" from inside the app in under two minutes.
+- The owner can answer "is this Company a good place to work, and how is its work-life balance?" from inside the app in under two minutes.
 - LLM spend stays under the configured daily cap.
 
 ## 3. User
@@ -30,7 +30,7 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 - **Company Boards:** the owner pastes a careers URL (Greenhouse, Lever, Ashby, Workday, Teamtailor). The platform is detected from the URL and the board becomes a Source.
 - Sources can be enabled/disabled. Each shows its last run time, Jobs found and errors.
 - **Collection Run:** daily at 09:00 Argentina time (configurable), and on demand (dashboard, chat).
-  - Each Source is fetched in parallel, using the Source's own filters (engineering category, AR/LATAM location) wherever it supports them.
+  - Each Source is fetched in parallel, using the Source's own filters (engineering category, AR/LATAM location, no AI-training gigs) wherever it supports them.
   - Jobs posted more than 30 days ago are ignored (Jobs without a date are kept).
   - The Engineering Filter (title rule) discards non-engineering Jobs before storage.
   - Jobs are deduplicated by Job Identity (normalized company + title + location). A known Job found on another Source gains a new Listing.
@@ -48,12 +48,15 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 
 - Built through a chat with the Agent in the dashboard: the owner pastes free text (CV, notes), the Agent asks follow-up questions and proposes a structured Profile.
 - The owner can review and hand-edit every field in a form.
-- Fields include at least: summary, years of experience, work history, technologies with proficiency, seniority, target roles, preferred and excluded domains, company stage/size preferences, salary expectations, languages, Work Intensity tolerance, dealbreakers, and Eligibility criteria (accepted remote regions, hybrid city — default Buenos Aires CABA/AMBA — and accepted Company origins — default US, Canada, LATAM).
-- Saving creates a new Profile Version. Existing Evaluations become Outdated Evaluations and are labelled as possibly outdated; nothing is re-evaluated until the owner clicks **Re-evaluate**, which re-evaluates open Jobs that are not Dismissed or Rejected.
+- Fields include at least: summary, years of experience, work history, technologies with proficiency, seniority, target roles, preferred and excluded domains, company stage/size preferences, salary expectations, languages, the lowest Work-Life Balance accepted, dealbreakers, and Eligibility criteria (accepted remote regions, hybrid city — default Buenos Aires CABA/AMBA — and accepted Company origins — default US, Canada, LATAM).
+- Saving creates a new Profile Version. Existing Evaluations become Outdated Evaluations and are labelled as possibly outdated; nothing is re-evaluated until the owner clicks **Re-evaluate**, which re-evaluates open Jobs that are not Dismissed or Rejected. Skipped Jobs are left out, and the ones posted more than 14 days ago have a button of their own.
 
 ### 4.4 Triage and Evaluation
 
-- **Triage:** every new Job is assessed by a System One (decision) model, which returns probabilities for: same profession as the Profile, Eligibility, Company origin in US/Canada/LATAM, and likely match. Jobs below the configured thresholds are stored with their probabilities and hidden; borderline Jobs proceed to Evaluation.
+- **Principle:** discard a Job without assessing it only when certain; when in doubt, assess it.
+- **Skipped Jobs:** Jobs posted more than 14 days ago, or certain to be below the Minimum Seniority (default Senior), are stored but not assessed. Each says why and can be evaluated anyway. Manual Jobs, and those Saved, Applied, Interviewing or Offer, are never skipped.
+- **Daily limit of Evaluations:** default 1000, configurable. The rest wait for the next day, newest first. Manual Jobs and those the owner asks for count but do not wait. Triage has no limit.
+- **Triage:** every other new Job is assessed by a System One (decision) model, which returns probabilities for: same profession as the Profile, Eligibility, Company origin in US/Canada/LATAM, and likely match. Jobs below the configured thresholds are stored with their probabilities and hidden; borderline Jobs proceed to Evaluation.
 - **Evaluation:** one LLM call per Job that passed Triage, returning structured output:
   - extracted facts: seniority, stack, employment type (employee/contractor), remote policy, allowed countries/regions, timezone requirements, salary range and currency, Company origin, what the description says about work-life balance;
   - an Eligibility verdict (Eligible / Ineligible / Eligible with origin unknown);
@@ -67,7 +70,7 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 
 - On demand only: from a Company page, from a multi-selection of Jobs or Companies in the dashboard ("Research companies"), or by asking the Agent.
 - Bulk requests deduplicate Companies and skip those researched in the last 90 days unless "force refresh" is ticked. Research runs in the background.
-- Uses web search through OpenRouter. Output is a report with cited sources and these sections: Overview, Funding & Valuation, Culture, Employee Sentiment, Work Intensity. It ends with a Work Intensity rating (Low / Moderate / High / Grind) and a short verdict.
+- Uses web search through OpenRouter. Output is a report with cited sources and these sections: Overview, Funding & Valuation, Culture, Employee Sentiment, Work-Life Balance. It ends with a Work-Life Balance rating (High / Moderate / Low / Poor) and a short verdict.
 - Research is stored on the Company, shown on its page and on its Jobs, and available to the Agent. It also settles the Company's origin.
 
 ### 4.6 Application tracking
@@ -103,11 +106,11 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 
 Mobile-friendly web app, served on the LAN and Tailscale.
 
-- **Jobs:** table with filters (Match Score, Application Status, Source, Eligibility, outdated, Closed, date posted/found, text search); multi-select actions (change status, research companies); detail view with all Listings, Evaluation, Triage probabilities and Company Research.
+- **Jobs:** two tabs. **Jobs** has the Eligible ones, those waiting to be assessed, Manual Jobs, and those Saved, Applied, Interviewing or Offer; **All Jobs** has every Job, with why it was left out. Table with filters (Match Score, Application Status, Source, Eligibility, outdated, Closed, date posted/found, text search); multi-select actions (change status, research companies); detail view with all Listings, Evaluation, Triage probabilities and Company Research.
 - **Companies:** knowledge base list and Company page with research report and its Jobs; multi-select research.
-- **Profile:** chat, editable form, Profile Version history, Re-evaluate button.
+- **Profile:** chat, editable form, Profile Version history, Re-evaluate buttons (recent and older Jobs).
 - **Sources:** list with health, enable/disable, add Company Board by URL, "Run now", Collection Run history.
-- **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily Spend Cap, Triage thresholds, model ids.
+- **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily Spend Cap, daily limit of Evaluations, Minimum Seniority, Triage thresholds, model ids.
 - **Manual Job** form reachable from the Jobs page.
 
 ### 4.10 Cost control

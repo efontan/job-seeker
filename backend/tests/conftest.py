@@ -12,6 +12,9 @@ from sqlalchemy import create_engine, make_url, text
 
 from job_seeker.db import Database, create_database, execute
 
+# Whatever the environment or a .env file hold, no test can pay for a model.
+os.environ["OPENROUTER_API_KEY"] = ""
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
@@ -56,7 +59,8 @@ async def db(database_url: str) -> AsyncIterator[Database]:
             "UPDATE settings SET collection_time = '09:00', daily_spend_cap_usd = DEFAULT,"
             " agent_model = DEFAULT, triage_model = DEFAULT, triage_min_profession = DEFAULT,"
             " triage_min_eligibility = DEFAULT, triage_min_company_origin = DEFAULT,"
-            " triage_min_match = DEFAULT, triage_pass = DEFAULT",
+            " triage_min_match = DEFAULT, triage_pass = DEFAULT,"
+            " daily_evaluation_limit = DEFAULT, min_seniority = DEFAULT",
         )
     yield db
     await db.dispose()

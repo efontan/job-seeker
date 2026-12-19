@@ -2,27 +2,29 @@
 
 Every collected Job is queued in `pending_assessments` and leaves it when it is rejected by
 Triage or evaluated. Whatever stops the work (the spend cap, no Profile yet, a failing
-model) leaves the Job there, so it only waits.
+model) leaves the Job there, so it only waits. So do the daily limit of Evaluations and the
+filters of what is assessed without being asked for (ADR 0007).
 """
 
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
-from job_seeker.agent.interface import Agent, AgentNotConfigured
+from job_seeker.agent.interface import EVALUATION_CALL, Agent, AgentNotConfigured
 from job_seeker.assessment import queries
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
 from job_seeker.db import Connection, Database
 from job_seeker.events import EventConsumer, EventPublisher, JobCollected, JobEvaluated
 from job_seeker.profile import Profile
 from job_seeker.profile.queries import current_version
-from job_seeker.spending import SpendCapReached
+from job_seeker.spending import SpendCapReached, start_of_day
+from job_seeker.spending.queries import count_calls_since
 
 logger = logging.getLogger(__name__)
 
-CONCURRENT_JOBS = 5
+CONCURRENT_JOBS = 10
 FIRST_RETRY = timedelta(minutes=1)
 LAST_RETRY = timedelta(hours=1)
 
@@ -34,6 +36,7 @@ class AssessmentService:
         agent: Agent,
         publisher: EventPublisher,
         collected: EventConsumer[JobCollected],
+        tz: tzinfo,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._db = db
@@ -41,35 +44,68 @@ class AssessmentService:
         self._publisher = publisher
         self._clock = clock
         self._collected = collected
+        self._tz = tz
 
     async def run_pending(self) -> None:
-        """Assess every Job that is due, until none is left or model work has to stop."""
+        """Assess every Job that is due, until none is left or model work has to stop. A new one
+        starts as soon as another ends, so a slow Evaluation holds up nothing else."""
         async with self._db.begin() as conn:
             await queries.queue_newly_passed(conn)
-        while True:
-            await self._collected.consume(_queue_collected)
-            async with self._db.begin() as conn:
-                version = await current_version(conn)
-                if version is None:  # nothing to measure Jobs against yet
+        running: dict[asyncio.Task[None], dict[str, Any]] = {}
+        stopping = False
+        failures_in_a_row = 0
+        try:
+            while True:
+                if not stopping:
+                    running |= await self._start_next(list(running.values()))
+                if not running:
                     return
-                batch = await queries.next_due(conn, self._clock(), CONCURRENT_JOBS)
-            if not batch:
-                return
-            profile = Profile.model_validate(version["data"])
-            results = await asyncio.gather(
-                *(self._assess(item, version["id"], profile) for item in batch),
-                return_exceptions=True,
+                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    del running[task]
+                    failure = task.exception()
+                    if failure is None:
+                        failures_in_a_row = 0
+                    elif isinstance(failure, SpendCapReached | AgentNotConfigured):
+                        if not stopping:
+                            logger.info("assessments paused: %s", failure)
+                        stopping = True
+                    elif isinstance(failure, Exception):
+                        # When everything fails, it is not about the Jobs. Try again at the
+                        # next call.
+                        failures_in_a_row += 1
+                        stopping = stopping or failures_in_a_row >= CONCURRENT_JOBS
+                    else:
+                        raise failure
+        finally:
+            for task in running:
+                task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
+
+    async def _start_next(
+        self, running: list[dict[str, Any]]
+    ) -> dict[asyncio.Task[None], dict[str, Any]]:
+        """Start as many due Jobs as there is room for next to the `running` ones."""
+        await self._collected.consume(_queue_collected)
+        now = self._clock()
+        async with self._db.begin() as conn:
+            version = await current_version(conn)
+            if version is None:  # nothing to measure Jobs against yet
+                return {}
+            evaluated = await count_calls_since(conn, EVALUATION_CALL, start_of_day(now, self._tz))
+            items = await queries.next_due(
+                conn,
+                now,
+                running=[item["job_id"] for item in running],
+                # Those running may not be recorded yet. Counted twice, they only make others
+                # wait until they end.
+                evaluated_today=evaluated + sum(item["step"] == "evaluation" for item in running),
+                limit=CONCURRENT_JOBS - len(running),
             )
-            failures = [result for result in results if isinstance(result, BaseException)]
-            for failure in failures:
-                if isinstance(failure, SpendCapReached | AgentNotConfigured):
-                    logger.info("assessments paused: %s", failure)
-                    return
-                if not isinstance(failure, Exception):
-                    raise failure
-            # When everything fails, it is not about the Jobs. Try again at the next call.
-            if len(failures) == len(batch):
-                return
+        profile = Profile.model_validate(version["data"])
+        return {
+            asyncio.create_task(self._assess(item, version["id"], profile)): item for item in items
+        }
 
     async def _assess(self, item: dict[str, Any], version_id: int, profile: Profile) -> None:
         job = JobContent(item["title"], item["company"], item["location"], item["description"])

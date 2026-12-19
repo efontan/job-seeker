@@ -62,7 +62,7 @@ Ways of working (every phase):
 - Done when: the same questions work from the dashboard and from Telegram.
 
 ## Phase 7 — Company Research
-- Research Skill with OpenRouter web search; sections, citations, Work Intensity, verdict.
+- Research Skill with OpenRouter web search; sections, citations, Work-Life Balance, verdict.
 - Companies page; bulk "Research companies" from Jobs/Companies (dedupe, skip < 90 days, force refresh).
 - Key tests: bulk research deduplicates Companies, skips those researched < 90 days, and force refresh overrides it.
 - Done when: researching a Company from a Job takes one click and shows on its Jobs.

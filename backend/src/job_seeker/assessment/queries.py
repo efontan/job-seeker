@@ -8,49 +8,109 @@ from psycopg.types.json import Jsonb
 from job_seeker.assessment.models import Evaluation, TriageProbabilities
 from job_seeker.db import Connection, execute, fetch_all, fetch_one
 
+# Jobs posted longer ago are not assessed on their own.
+MAX_POSTED_AGE = timedelta(days=14)
+
 # Jobs (as j) worth spending on: those the owner could still apply to.
 ASSESSABLE = """
     j.closed_at IS NULL AND coalesce(j.application_status, '') NOT IN ('dismissed', 'rejected')
 """
+# Those the owner is after, which are worth assessing whatever the filters say.
+TRACKED = "coalesce(j.application_status, '') IN ('saved', 'applied', 'interviewing', 'offer')"
+TOO_OLD = "coalesce(j.posted_at, j.first_seen_at) < CAST(:posted_since AS timestamptz)"
+# The highest level the Job may be at. Null, for unknown, unless every Listing is certain.
+SENIORITY = """(
+    SELECT CASE WHEN bool_and(l.seniority IS NOT NULL) THEN max(l.seniority) END
+    FROM listings l WHERE l.job_id = j.id
+)"""
+BELOW_MIN_SENIORITY = f"coalesce({SENIORITY} < (SELECT min_seniority FROM settings), false)"
+# Why a Job (as j, with its place in the queue as p) is not assessed unless the owner asks, or
+# null. Only what is certain counts (ADR 0007).
+SKIP_REASON = f"""
+    CASE WHEN j.is_manual OR {TRACKED} OR p.scope = 'requested' THEN NULL
+         WHEN {TOO_OLD} AND p.scope IS DISTINCT FROM 'older' THEN 'too_old'
+         WHEN {BELOW_MIN_SENIORITY} THEN 'below_min_seniority' END
+"""
 # Assessable Jobs whose latest decision was made against an older Profile Version, with the
-# step that decides them again. Those still pending get the current Profile anyway.
+# step that decides them again. `older` tells those that only their age leaves out.
 OUTDATED_JOBS = f"""
     SELECT j.id AS job_id,
-           CASE WHEN e.job_id IS NULL THEN 'triage' ELSE 'evaluation' END AS step
+           CASE WHEN e.job_id IS NULL THEN 'triage' ELSE 'evaluation' END AS step,
+           NOT (j.is_manual OR {TRACKED}) AND {TOO_OLD} AS older
     FROM jobs j
     LEFT JOIN evaluations e ON e.job_id = j.id
     LEFT JOIN triages t ON t.job_id = j.id
     WHERE {ASSESSABLE}
       AND coalesce(e.profile_version_id, t.profile_version_id)
           < (SELECT max(id) FROM profile_versions)
+      AND (j.is_manual OR {TRACKED} OR NOT {BELOW_MIN_SENIORITY})
 """
 
 
-async def count_assessments(conn: Connection) -> dict[str, int]:
-    """How many Jobs wait for a model, and how many an older Profile Version decided."""
+def posted_since(now: datetime) -> datetime:
+    """The `posted_since` parameter of the conditions above."""
+    return now - MAX_POSTED_AGE
+
+
+async def count_assessments(conn: Connection, now: datetime) -> dict[str, int]:
+    """How many Jobs wait for a model, and how many an older Profile Version decided: the ones
+    that Re-evaluate covers, and older ones."""
     return await fetch_one(
         conn,
         f"""
+        WITH outdated AS (
+            SELECT o.older FROM ({OUTDATED_JOBS}) o
+            LEFT JOIN pending_assessments p ON p.job_id = o.job_id
+            WHERE p.job_id IS NULL OR (o.older AND p.scope = 'automatic')
+        )
         SELECT (SELECT count(*) FROM pending_assessments p JOIN jobs j ON j.id = p.job_id
-                WHERE {ASSESSABLE}) AS pending,
-               (SELECT count(*) FROM ({OUTDATED_JOBS}) o
-                WHERE o.job_id NOT IN (SELECT job_id FROM pending_assessments)) AS outdated
+                WHERE {ASSESSABLE} AND {SKIP_REASON} IS NULL) AS pending,
+               (SELECT count(*) FROM outdated WHERE NOT older) AS outdated,
+               (SELECT count(*) FROM outdated WHERE older) AS outdated_older
         """,
+        {"posted_since": posted_since(now)},
     )
 
 
-async def queue_outdated(conn: Connection) -> int:
-    """Queue every outdated Job to be decided again. Returns how many."""
+async def queue_outdated(conn: Connection, now: datetime, *, older: bool = False) -> int:
+    """Queue the outdated Jobs to be decided again: the recent ones and those the owner is
+    after, or the older ones. Returns how many."""
     result = await execute(
         conn,
         f"""
-        INSERT INTO pending_assessments (job_id, step) {OUTDATED_JOBS}
+        INSERT INTO pending_assessments (job_id, step, scope)
+        SELECT job_id, step, :scope FROM ({OUTDATED_JOBS}) o WHERE o.older = :older
         ON CONFLICT (job_id) DO UPDATE
         SET step = excluded.step, requested_at = excluded.requested_at,
-            attempts = 0, not_before = excluded.not_before, error = NULL
+            attempts = 0, not_before = excluded.not_before, error = NULL,
+            scope = CASE WHEN pending_assessments.scope = 'requested'
+                         THEN 'requested' ELSE excluded.scope END
         """,
+        {
+            "posted_since": posted_since(now),
+            "older": older,
+            "scope": "older" if older else "automatic",
+        },
     )
     return result.rowcount
+
+
+async def request_evaluation(conn: Connection, job_id: int) -> bool:
+    """Queue a Job for Evaluation whatever the filters, the daily limit or Triage say. False if
+    there is no such Job or it is not assessable."""
+    result = await execute(
+        conn,
+        f"""
+        INSERT INTO pending_assessments (job_id, step, scope)
+        SELECT j.id, 'evaluation', 'requested' FROM jobs j
+        WHERE j.id = :job_id AND {ASSESSABLE}
+        ON CONFLICT (job_id) DO UPDATE
+        SET step = excluded.step, scope = excluded.scope, requested_at = excluded.requested_at,
+            attempts = 0, not_before = excluded.not_before, error = NULL
+        """,
+        {"job_id": job_id},
+    )
+    return result.rowcount > 0
 
 
 async def retry_now(conn: Connection) -> None:
@@ -84,21 +144,45 @@ async def queue_newly_passed(conn: Connection) -> None:
     )
 
 
-async def next_due(conn: Connection, now: datetime, limit: int) -> list[dict[str, Any]]:
-    """The owner waits for Manual Jobs; after them, the newest Jobs go first."""
+async def next_due(
+    conn: Connection, now: datetime, *, running: list[int], evaluated_today: int, limit: int
+) -> list[dict[str, Any]]:
+    """The next Jobs to assess, besides the `running` ones. Those the owner asked for come first
+    and have no daily limit; then the newest, and the older ones asked for in bulk at the end."""
     return await fetch_all(
         conn,
         f"""
-        SELECT p.job_id, p.step, p.requested_at,
+        WITH due AS (
+            SELECT p.job_id, p.step, p.requested_at, j.first_seen_at,
+                   j.is_manual OR p.scope = 'requested' AS asked_for,
+                   p.scope = 'older' AS older
+            FROM pending_assessments p
+            JOIN jobs j ON j.id = p.job_id
+            WHERE p.not_before <= :now AND {ASSESSABLE} AND {SKIP_REASON} IS NULL
+              AND p.job_id <> ALL(CAST(:running AS int[]))
+        ), numbered AS (
+            SELECT *, row_number() OVER (
+                PARTITION BY step, asked_for ORDER BY older, first_seen_at DESC, job_id DESC
+            ) AS position
+            FROM due
+        )
+        SELECT n.job_id, n.step, n.requested_at,
                j.title, c.name AS company, j.location, j.description
-        FROM pending_assessments p
-        JOIN jobs j ON j.id = p.job_id
+        FROM numbered n
+        JOIN jobs j ON j.id = n.job_id
         JOIN companies c ON c.id = j.company_id
-        WHERE p.not_before <= :now AND {ASSESSABLE}
-        ORDER BY j.is_manual DESC, j.first_seen_at DESC, j.id DESC
+        WHERE n.asked_for OR n.step = 'triage'
+           OR n.position <= (SELECT daily_evaluation_limit FROM settings) - :evaluated_today
+        ORDER BY n.asked_for DESC, n.older, n.first_seen_at DESC, n.job_id DESC
         LIMIT :limit
         """,
-        {"now": now, "limit": limit},
+        {
+            "now": now,
+            "posted_since": posted_since(now),
+            "running": running,
+            "evaluated_today": evaluated_today,
+            "limit": limit,
+        },
     )
 
 

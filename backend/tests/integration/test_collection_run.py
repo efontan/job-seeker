@@ -10,6 +10,7 @@ from job_seeker.collection.runs import request_run
 from job_seeker.collection.service import CollectionService
 from job_seeker.db import Database, execute
 from job_seeker.events import OutboxPublisher
+from job_seeker.seniority import Seniority
 from job_seeker.sources import FetchedJob
 
 pytestmark = pytest.mark.integration
@@ -245,3 +246,13 @@ async def test_a_source_that_cannot_be_stored_does_not_undo_the_others(
     assert run.stats["a"]["error"] and run.stats["a"]["new_jobs"] == 0
     assert [job.title for job in await harness.jobs()] == ["Senior Backend Engineer"]
     assert await harness.event_types() == ["JobCollected", "CollectionRunFinished"]
+
+
+async def test_the_certain_seniority_of_a_listing_follows_its_source(harness) -> None:
+    a = await harness.add_source("a")
+    a.result = [item("a1")]
+    await harness.run()
+    a.result = [replace(item("a1"), seniority=Seniority.SEMI_SENIOR)]
+    await harness.run()
+    [listing] = await harness.rows("SELECT seniority FROM listings")
+    assert listing.seniority == "semi_senior"
