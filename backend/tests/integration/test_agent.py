@@ -151,6 +151,7 @@ class FakeOpenRouter:
     def __init__(self, arguments: dict, status: int = 200) -> None:
         self.arguments = arguments
         self.status = status
+        self.endless_reasoning = False
         self.requests: list[dict] = []
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
@@ -158,6 +159,8 @@ class FakeOpenRouter:
         self.requests.append(body)
         if self.status != 200:
             return httpx2.Response(self.status, json={"error": {"message": "no", "code": 1}})
+        if self.endless_reasoning and body.get("reasoning") != {"enabled": False}:
+            return httpx2.Response(200, json=self._cut_off(body))
         call = {
             "id": "call_1",
             "type": "function",
@@ -188,6 +191,29 @@ class FakeOpenRouter:
             },
         }
         return httpx2.Response(200, json=answer)
+
+    def _cut_off(self, body: dict) -> dict:
+        return {
+            "id": "gen-1",
+            "object": "chat.completion",
+            "created": 1797600000,
+            "model": body["model"],
+            "provider": "DeepSeek",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "length",
+                    "native_finish_reason": "length",
+                    "message": {"role": "assistant", "content": None, "reasoning": "Hmm, wait."},
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 1200,
+                "completion_tokens": 8000,
+                "total_tokens": 9200,
+                "cost": 0.005,
+            },
+        }
 
     def agent(self, db, ledger) -> OpenRouterAgent:
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle))
@@ -402,3 +428,29 @@ async def test_evaluate_measures_the_job_against_the_profile(db, ledger) -> None
     messages = json.dumps(openrouter.requests[0]["messages"])
     assert "Python & Go" in messages and "Initech" in messages
     assert [call["operation"] for call in await _calls(db)] == ["evaluate"]
+
+
+async def test_an_evaluation_that_reasons_without_end_is_asked_again_without_it(db, ledger) -> None:
+    openrouter = FakeOpenRouter(
+        {
+            "facts": {},
+            "location_eligible": True,
+            "company_origin_accepted": None,
+            "match_score": 60,
+            "rationale": "Fits in part.",
+        }
+    )
+    openrouter.endless_reasoning = True
+
+    evaluation, _ = await openrouter.agent(db, ledger).evaluate(JOB, PROFILE)
+
+    assert evaluation.match_score == 60
+    first, second = openrouter.requests
+    assert 8_000 in (first.get("max_tokens"), first.get("max_completion_tokens"))
+    assert 8_000 in (second.get("max_tokens"), second.get("max_completion_tokens"))
+    assert second["provider"] == first["provider"]  # still private, still within the price
+    # Both were paid for.
+    assert sorted(c["cost_usd"] for c in await _calls(db)) == [
+        Decimal("0.000204"),
+        Decimal("0.005"),
+    ]
