@@ -232,6 +232,7 @@ async def test_an_openrouter_response_is_logged_with_the_cost_it_reports(db, led
     assert "On-call" in json.dumps(request["messages"])
     # The CV only goes to providers that don't keep it, for no more than was reserved.
     assert request["provider"]["data_collection"] == "deny"
+    assert request["provider"]["ignore"] == ["wafer"]
     assert request["provider"]["max_price"] == {
         "prompt": 0.0,
         "completion": 10.0,
@@ -255,6 +256,67 @@ async def test_a_failed_call_is_made_once_and_counts_if_it_may_be_billed(
 
     assert len(openrouter.requests) == 1
     assert (await ledger.today()).today_usd == Decimal(counted)
+
+
+def _stream(request: httpx2.Request) -> httpx2.Response:
+    """A streamed answer, with the cost in its last event as OpenRouter sends it."""
+    body = json.loads(request.content)
+    assert body["stream"] is True
+    common = {
+        "id": "gen-1",
+        "object": "chat.completion.chunk",
+        "created": 1797600000,
+        "model": body["model"],
+        "provider": "DeepSeek",
+    }
+    usage = {"prompt_tokens": 900, "completion_tokens": 2, "total_tokens": 902, "cost": 0.0003}
+    events = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hello"}}]},
+        {"choices": [{"index": 0, "delta": {"content": " you"}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": usage},
+    ]
+    lines = [f"data: {json.dumps(common | event)}\n\n" for event in events]
+    return httpx2.Response(
+        200,
+        text="".join([*lines, "data: [DONE]\n\n"]),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+async def _chat(agent: OpenRouterAgent) -> list:
+    return [event async for event in agent.chat("Hi", instructions="", skills=[], memory=[])]
+
+
+async def test_a_streamed_answer_is_logged_with_the_cost_it_reports(db, ledger) -> None:
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(_stream))
+    agent = OpenRouterAgent(db, ledger, openrouter_models(SecretStr("test"), client), price)
+
+    *pieces, finished = await _chat(agent)
+
+    assert [piece.text for piece in pieces] == ["Hello", " you"]
+    assert finished.answer == "Hello you"
+    [call] = await _calls(db)
+    assert (call["operation"], call["input_tokens"], call["output_tokens"]) == ("chat", 900, 2)
+    assert call["cost_usd"] == Decimal("0.0003")
+
+
+@pytest.mark.parametrize(("status", "counted"), [(429, "0"), (500, "0.16")])
+async def test_a_stream_that_never_starts_counts_if_it_may_be_billed(
+    db, ledger, status, counted
+) -> None:
+    openrouter = FakeOpenRouter({}, status)
+    with pytest.raises(AgentError):
+        await _chat(openrouter.agent(db, ledger))
+    assert (await ledger.today()).today_usd == Decimal(counted)
+
+
+async def test_the_spend_cap_stops_a_conversation(db, ledger) -> None:
+    async with db.begin() as conn:
+        await execute(conn, "UPDATE settings SET daily_spend_cap_usd = 0.1")
+    openrouter = FakeOpenRouter({})
+    with pytest.raises(SpendCapReached):
+        await _chat(openrouter.agent(db, ledger))
+    assert openrouter.requests == []
 
 
 async def test_failures_do_not_log_the_owners_data(db, ledger, caplog) -> None:

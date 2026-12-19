@@ -135,6 +135,18 @@ dd { margin: 0; }
   position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
   padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line);
 }
+.chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; max-height: 60dvh; }
+.chat-page { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 16px; max-width: 860px; height: calc(100dvh - 92px); margin: 0 auto -80px; /* fills the screen, down to 16px */ }
+.chat-page .chat { max-height: none; }
+.log { overflow-y: auto; display: grid; gap: 20px; align-content: start; }
+.turn { display: grid; gap: 10px; }
+.question { justify-self: end; max-width: 85%; max-height: 240px; overflow-y: auto; padding: 8px 14px; border-radius: 12px; background: var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { overflow-wrap: anywhere; }
+.answer > * { margin: 0 0 10px; }
+.answer > :last-child { margin-bottom: 0; }
+.answer :is(h1, h2, h3, h4) { font-size: 1.05rem; }
+.answer :is(pre, table) { display: block; overflow-x: auto; }
+.chat form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .versions { list-style: none; padding: 0; }
 .versions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 .icon {

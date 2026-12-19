@@ -111,8 +111,12 @@ One self-contained capability of the Agent, such as searching Jobs, running Comp
 _Avoid_: Tool, feature, command
 
 **Channel**:
-A way for the owner to talk to the Agent: the dashboard chat, the Telegram group, and possibly voice in the future. Each Channel keeps its own conversations.
+A way for the owner to talk to the Agent: the dashboard chat, the Telegram group, and possibly voice in the future. Each Channel keeps its own Conversations.
 _Avoid_: Interface, frontend, integration
+
+**Conversation**:
+What the owner and the Agent said to each other in one Channel since the owner last started anew. The Agent remembers its latest part. The chat next to the Profile form has Conversations of its own.
+_Avoid_: Thread, session, history
 
 ### Notification
 

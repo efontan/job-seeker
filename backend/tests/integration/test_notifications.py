@@ -21,10 +21,10 @@ from job_seeker.events import (
     OutboxPublisher,
     SpendCapHit,
 )
-from job_seeker.notifications.buttons import ButtonListener
+from job_seeker.notifications.buttons import MatchButtons
 from job_seeker.notifications.service import Notifier
 from job_seeker.spending import SpendCapReached, Spending
-from job_seeker.telegram import TelegramClient, TelegramUnavailable
+from job_seeker.telegram import TelegramClient, TelegramUnavailable, UpdateListener
 from job_seeker.worker.__main__ import tick
 from tests.integration.test_assessment import Pipeline, evaluation
 
@@ -389,7 +389,11 @@ def press(update_id: int, data: str, user: int = OWNER, chat: int = CHAT) -> dic
 class Buttons(Harness):
     async def press(self, *updates: dict[str, Any]) -> None:
         self.telegram.updates = list(updates)
-        await ButtonListener(self.db, self.telegram.client, CONFIG).poll()
+        await self.listener().poll()
+
+    def listener(self) -> UpdateListener:
+        buttons = MatchButtons(self.db, self.telegram.client, CONFIG)
+        return UpdateListener(self.telegram.client, {"callback_query": buttons.handle})
 
     async def status(self, job_id: int) -> str | None:
         [job] = await self.rows(f"SELECT application_status FROM jobs WHERE id = {job_id}")
@@ -437,7 +441,7 @@ async def test_a_press_is_confirmed_only_once_handled(db) -> None:
     buttons = Buttons(db)
     job_id = await buttons.collect("Backend Engineer")
     buttons.telegram.updates = [press(1, f"save:{job_id}")]
-    listener = ButtonListener(db, buttons.telegram.client, CONFIG)
+    listener = buttons.listener()
     await buttons.execute("ALTER TABLE jobs RENAME TO jobs_away")
     try:
         with pytest.raises(Exception, match="jobs"):
@@ -454,7 +458,7 @@ async def test_a_press_is_not_repeated_when_showing_it_fails(db) -> None:
     buttons = Buttons(db)
     job_id = await buttons.collect("Backend Engineer")
     buttons.telegram.updates = [press(1, f"save:{job_id}")]
-    listener = ButtonListener(db, buttons.telegram.client, CONFIG)
+    listener = buttons.listener()
     buttons.telegram.no_answer_to = {"answerCallbackQuery", "editMessageReplyMarkup"}
     await listener.poll()
     await buttons.execute("UPDATE jobs SET application_status = 'dismissed'")

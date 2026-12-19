@@ -1,9 +1,5 @@
-"""The Save and Dismiss buttons of Match Notifications.
+"""The Save and Dismiss buttons of Match Notifications."""
 
-Presses are asked for (long polling), since Telegram cannot reach the app to deliver them.
-"""
-
-import asyncio
 import contextlib
 import logging
 from typing import Annotated, Any
@@ -17,9 +13,6 @@ from job_seeker.notifications.messages import BUTTONS, match_buttons
 from job_seeker.telegram import TelegramClient, TelegramRejected, TelegramUnavailable
 
 logger = logging.getLogger(__name__)
-
-WAIT_SECONDS = 50
-RETRY_SECONDS = 10
 
 
 class _Id(BaseModel):
@@ -38,32 +31,16 @@ class _Press(BaseModel):
     data: Annotated[str, StringConstraints(pattern=rf"^({'|'.join(BUTTONS)}):[0-9]{{1,18}}$")]
 
 
-class ButtonListener:
+class MatchButtons:
     def __init__(self, db: Database, telegram: TelegramClient, config: TelegramConfig) -> None:
         self._db = db
         self._telegram = telegram
         self._config = config
-        self._offset = 0
 
-    async def listen(self) -> None:
-        """Handle presses until cancelled."""
-        while True:
-            try:
-                await self.poll()
-            except Exception as exc:
-                logger.warning("button presses wait: %s: %s", type(exc).__name__, exc)
-                await asyncio.sleep(max(RETRY_SECONDS, getattr(exc, "retry_after", 0)))
-
-    async def poll(self) -> None:
-        """Wait for presses and handle them. One that fails is given again by the next call."""
-        updates = await self._telegram.get_updates(self._offset, ["callback_query"], WAIT_SECONDS)
-        for update in updates:
-            await self._handle(update)
-            self._offset = update["update_id"] + 1
-
-    async def _handle(self, update: dict[str, Any]) -> None:
+    async def handle(self, query: Any) -> None:
+        """Do what a pressed button says. `query` is Telegram's callback_query."""
         try:
-            press = _Press.model_validate(update.get("callback_query"))
+            press = _Press.model_validate(query)
         except ValidationError:
             return
         message = press.message

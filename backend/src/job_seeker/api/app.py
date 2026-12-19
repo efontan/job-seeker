@@ -15,6 +15,7 @@ from job_seeker.agent.openrouter_agent import create_agent
 from job_seeker.api import (
     app_settings,
     assessments,
+    chat,
     collection_runs,
     jobs,
     profile,
@@ -23,7 +24,9 @@ from job_seeker.api import (
 )
 from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
+from job_seeker.conversations import Conversations
 from job_seeker.db import create_database, read_versions
+from job_seeker.events import OutboxPublisher
 from job_seeker.manual_jobs import PageReader, UnreadableJob
 from job_seeker.spending import SpendCapReached, SpendLedger
 
@@ -61,10 +64,14 @@ def create_app(
     )
     app.state.settings = settings
     app.state.db = db
-    ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
+    timezone = ZoneInfo(settings.collection_timezone)
+    ledger = SpendLedger(db, timezone)
     app.state.ledger = ledger
     app.state.agent = agent or create_agent(db, ledger, settings.openrouter_api_key)
     app.state.pages = pages or PageReader()
+    app.state.conversations = Conversations(
+        db, app.state.agent, app.state.pages, OutboxPublisher(), timezone
+    )
 
     @app.exception_handler(SpendCapReached)
     async def spend_cap_reached(_: Request, exc: SpendCapReached) -> JSONResponse:
@@ -95,6 +102,7 @@ def create_app(
     app.include_router(app_settings.router)
     app.include_router(profile.router)
     app.include_router(spending.router)
+    app.include_router(chat.router)
 
     # Mounted last so /api routes take precedence.
     if settings.frontend_dist.is_dir():
