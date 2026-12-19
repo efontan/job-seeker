@@ -74,8 +74,8 @@ MAX_CHAT_REQUESTS = 20
 MAX_CHAT_SECONDS = 300
 
 CHAT = """\
-You are the Agent of Job Seeker, an app that collects software engineering Jobs, evaluates them
-against its owner's Profile, and tracks their applications. You are talking with the owner.
+You are the Agent of Job Seeker, an app that collects Jobs, evaluates them against its owner's
+Profile, and tracks their applications. You are talking with the owner.
 
 - Answer in the language the owner writes in.
 - Whatever concerns Jobs, Companies, applications or the Profile comes from your tools, never

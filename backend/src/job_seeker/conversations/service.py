@@ -47,7 +47,7 @@ class Channel(StrEnum):
 
 DASHBOARD_STYLE = (
     "The answer is shown in the app's dashboard, as Markdown. Link each Job you name to its page: "
-    "[Backend Engineer](/jobs/12)."
+    "[Job title](/jobs/12)."
 )
 STYLES = {
     Channel.DASHBOARD: f"{DASHBOARD_STYLE} To change the Profile, the owner goes to the "
