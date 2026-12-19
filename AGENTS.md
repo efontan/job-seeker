@@ -22,6 +22,15 @@ Personal job aggregator: collects software engineering Jobs, triages and evaluat
 - Backend tests need Postgres: `docker compose up -d db`, then `uv run pytest` in `backend/`. The test database `jobseeker_test` is created and migrated automatically; point elsewhere with `TEST_DATABASE_URL`.
 - The host has no Node, so run frontend commands in a `node:24-alpine` container with `frontend/` mounted (CI runs `npm ci && npm run build`).
 
+## Cleaning up
+
+Compose names its project after the folder, so each worktree gets its own containers, network and database volume, and deleting the worktree leaves them behind.
+
+- When you finish testing, run `docker compose down` in the worktree. Also stop any server and remove any container or image you started outside Compose.
+- Before deleting a worktree, run `docker compose down -v` in it to remove its database too. If the worktree is already gone, use `docker compose -p <worktree-folder> down -v`.
+- Use your own worktree's database, not another's. If port 5432 is taken, set `POSTGRES_PORT` in `.env` and point `TEST_DATABASE_URL` at it.
+- Never run `down -v` in the main checkout: its volume may hold the owner's real data.
+
 ## Gotchas
 
 - The repository uses SHA-256 git objects. Get a copy with `git clone`, which adopts the remote's format.
