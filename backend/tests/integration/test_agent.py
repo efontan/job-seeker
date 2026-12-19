@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +21,7 @@ from job_seeker.agent.prices import OpenRouterPrices, PriceLimit
 from job_seeker.api.app import create_app
 from job_seeker.assessment.models import JobContent
 from job_seeker.config import Settings
-from job_seeker.db import execute, fetch_all
+from job_seeker.db import execute, fetch_all, fetch_one
 from job_seeker.profile import Profile
 from job_seeker.spending import SpendCapReached, SpendLedger
 from tests.conftest import serve
@@ -117,6 +118,8 @@ async def test_a_call_of_unknown_cost_counts_as_the_most_it_could_be(db, ledger)
     await OpenRouterAgent(db, ledger, model.build, price).draft_profile("cv", Profile())
 
     assert (await ledger.today()).today_usd == Decimal("0.16")
+    [call] = await _calls(db)
+    assert not call["cost_confirmed"]
 
 
 async def test_raising_the_cap_resumes_the_same_day(db, ledger) -> None:
@@ -187,6 +190,8 @@ class FakeOpenRouter:
                 "prompt_tokens": 1200,
                 "completion_tokens": 300,
                 "total_tokens": 1500,
+                "prompt_tokens_details": {"cached_tokens": 1000},
+                "completion_tokens_details": {"reasoning_tokens": 250},
                 "cost": 0.000204,
             },
         }
@@ -241,7 +246,9 @@ async def test_an_openrouter_response_is_logged_with_the_cost_it_reports(db, led
     [call] = await _calls(db)
     assert (call["operation"], call["model"]) == ("draft_profile", "deepseek/deepseek-v4.1-flash")
     assert (call["input_tokens"], call["output_tokens"]) == (1200, 300)
-    assert call["cost_usd"] == Decimal("0.000204")
+    assert (call["cached_tokens"], call["reasoning_tokens"]) == (1000, 250)
+    assert (call["cost_usd"], call["cost_confirmed"]) == (Decimal("0.000204"), True)
+    assert call["job_id"] is None
 
 
 @pytest.mark.parametrize(("status", "counted"), [(429, "0"), (500, "0.16")])
@@ -255,6 +262,7 @@ async def test_a_failed_call_is_made_once_and_counts_if_it_may_be_billed(
 
     assert len(openrouter.requests) == 1
     assert (await ledger.today()).today_usd == Decimal(counted)
+    assert not any(call["cost_confirmed"] for call in await _calls(db))
 
 
 async def test_failures_do_not_log_the_owners_data(db, ledger, caplog) -> None:
@@ -407,6 +415,35 @@ async def test_triage_asks_the_decision_model_for_probabilities(db, ledger) -> N
     assert request["provider"]["data_collection"] == "deny"
     [call] = await _calls(db)
     assert (call["operation"], call["cost_usd"]) == ("triage", Decimal("0.0000189"))
+
+
+async def test_calls_about_a_stored_job_say_which_one(db, ledger) -> None:
+    async with db.begin() as conn:
+        job = await fetch_one(
+            conn,
+            """
+            WITH company AS (
+                INSERT INTO companies (name, normalized_name) VALUES ('Acme', 'acme') RETURNING id
+            )
+            INSERT INTO jobs (identity_hash, company_id, title, location, description,
+                              first_seen_at, last_seen_at)
+            SELECT 'x', id, 'Backend Engineer', 'Remote', '', now(), now() FROM company
+            RETURNING id
+            """,
+        )
+    stored = replace(JOB, id=job["id"])
+    triage = {"profession": 1, "eligibility": 1, "company_origin": 1, "match": 1}
+    facts = {"location_eligible": True, "company_origin_accepted": True}
+    evaluation = {"facts": {}, **facts, "match_score": 60, "rationale": "Fits in part."}
+    agent = OpenRouterAgent(db, ledger, StubModel(triage, evaluation, cost="0.01").build, price)
+
+    await agent.triage(stored, PROFILE)
+    await agent.evaluate(stored, PROFILE)
+
+    assert [(call["operation"], call["job_id"]) for call in await _calls(db)] == [
+        ("triage", job["id"]),
+        ("evaluate", job["id"]),
+    ]
 
 
 async def test_evaluate_measures_the_job_against_the_profile(db, ledger) -> None:

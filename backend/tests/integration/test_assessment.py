@@ -286,6 +286,29 @@ async def test_re_evaluate_covers_what_an_older_profile_decided(pipeline) -> Non
     assert current == {evaluated, rejected}
 
 
+async def test_assessments_replaced_by_later_ones_are_kept_as_history(pipeline) -> None:
+    await pipeline.collect("Evaluated")
+    await pipeline.collect("Rejected by Triage")
+    pipeline.agent.triages = {"Rejected by Triage": REJECT}
+    await pipeline.service.run_pending()
+    await pipeline.save_profile(target_roles=["Platform"])
+    pipeline.agent.triages = {}
+    pipeline.agent.evaluations = {"Evaluated": evaluation(match_score=40)}
+    await pipeline.reevaluate()
+    await pipeline.service.run_pending()
+
+    history = "SELECT h.* FROM {} h JOIN jobs j ON j.id = h.job_id WHERE title = '{}' ORDER BY h.id"
+    evaluations = await pipeline.rows(history.format("evaluation_history", "Evaluated"))
+    assert [row["match_score"] for row in evaluations] == [82, 40]
+    assert evaluations[0]["profile_version_id"] < evaluations[1]["profile_version_id"]
+    triages = await pipeline.rows(history.format("triage_history", "Rejected by Triage"))
+    assert [row["eligibility"] for row in triages] == pytest.approx([0.05, 0.9])
+    [latest] = await pipeline.rows(
+        "SELECT e.* FROM evaluations e JOIN jobs j ON j.id = e.job_id WHERE title = 'Evaluated'"
+    )
+    assert latest["created_at"] == evaluations[1]["created_at"]
+
+
 async def test_a_re_evaluation_asked_for_meanwhile_is_not_lost(pipeline) -> None:
     job_id = await pipeline.collect("Backend Engineer")
     await pipeline.service.run_pending()

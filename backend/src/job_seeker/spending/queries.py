@@ -53,16 +53,28 @@ async def count_calls_since(conn: Connection, operation: str, starts: datetime) 
 
 
 async def add_call(
-    conn: Connection, *, operation: str, model: str, cost_usd: Decimal, now: datetime
+    conn: Connection,
+    *,
+    operation: str,
+    model: str,
+    cost_usd: Decimal,
+    job_id: int | None,
+    now: datetime,
 ) -> int:
     call = await fetch_one(
         conn,
         """
-        INSERT INTO model_calls (operation, model, cost_usd, created_at)
-        VALUES (:operation, :model, :cost_usd, :now)
+        INSERT INTO model_calls (operation, model, cost_usd, job_id, created_at)
+        VALUES (:operation, :model, :cost_usd, :job_id, :now)
         RETURNING id
         """,
-        {"operation": operation, "model": model, "cost_usd": cost_usd, "now": now},
+        {
+            "operation": operation,
+            "model": model,
+            "cost_usd": cost_usd,
+            "job_id": job_id,
+            "now": now,
+        },
     )
     return call["id"]
 
@@ -74,20 +86,26 @@ async def settle_call(
     input_tokens: int,
     output_tokens: int,
     cost_usd: Decimal | None,
+    cached_tokens: int,
+    reasoning_tokens: int,
 ) -> None:
-    """A cost of None keeps the one the call has."""
+    """A cost of None keeps the one the call has, which stays unconfirmed."""
     await execute(
         conn,
         """
         UPDATE model_calls
         SET input_tokens = :input_tokens, output_tokens = :output_tokens,
-            cost_usd = coalesce(CAST(:cost_usd AS numeric), cost_usd)
+            cached_tokens = :cached_tokens, reasoning_tokens = :reasoning_tokens,
+            cost_usd = coalesce(CAST(:cost_usd AS numeric), cost_usd),
+            cost_confirmed = CAST(:cost_usd AS numeric) IS NOT NULL
         WHERE id = :call_id
         """,
         {
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cost_usd": cost_usd,
+            "cached_tokens": cached_tokens,
+            "reasoning_tokens": reasoning_tokens,
             "call_id": call_id,
         },
     )

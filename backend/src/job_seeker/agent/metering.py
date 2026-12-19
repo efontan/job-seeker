@@ -37,12 +37,14 @@ class MeteredModel(WrapperModel):
         operation: str,
         price_limit: PriceLimit,
         max_output_tokens: int,
+        job_id: int | None = None,
     ) -> None:
         super().__init__(wrapped)
         self._ledger = ledger
         self._operation = operation
         self._price_limit = price_limit
         self._max_output_tokens = max_output_tokens
+        self._job_id = job_id
 
     async def request(
         self,
@@ -56,6 +58,7 @@ class MeteredModel(WrapperModel):
             max_cost_usd=self._price_limit.max_cost(
                 _max_input_tokens(messages, model_request_parameters), self._max_output_tokens
             ),
+            job_id=self._job_id,
         )
         try:
             response = await super().request(messages, model_settings, model_request_parameters)
@@ -68,6 +71,8 @@ class MeteredModel(WrapperModel):
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             cost_usd=response.usage.cost,
+            cached_tokens=response.usage.cache_read_tokens,
+            reasoning_tokens=response.usage.output_reasoning_tokens,
         )
         return response
 

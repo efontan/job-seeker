@@ -16,6 +16,7 @@ class JobContent:
     company: str
     location: str
     description: str  # HTML
+    id: int | None = None  # null when it is not stored
 
 
 class TriageProbabilities(BaseModel):

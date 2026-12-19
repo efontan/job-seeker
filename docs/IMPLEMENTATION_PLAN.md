@@ -73,7 +73,13 @@ Ways of working (every phase):
 - Key tests: each new adapter parses its recorded fixture; Company Board URL detection for each platform, including unsupported URLs.
 - Done when: all PRD v1 Sources run daily and report health.
 
-## Phase 9 — Hardening and deployment
+## Phase 9 — Stats
+- Stats page as described in the PRD: Spending, Funnel, Sources, Match Score and Health, read from Postgres.
+- The history it needs is already being recorded: `triage_history`, `evaluation_history`, `application_status_changes`, and the Job, token details and confirmed cost of each Model Call. Application Status changes from before that have no date.
+- Key tests: re-evaluating a Job does not count it twice in the funnel; a Job Applied and then Rejected still counts as applied; a Job on two Sources counts for both; days start at midnight in Argentina; unconfirmed costs stay apart from confirmed ones.
+- Done when: the owner can tell what the app costs, which Sources are worth keeping and whether the thresholds are right.
+
+## Phase 10 — Hardening and deployment
 - Backups of Postgres, structured logs, Source health alerts, retries/backoff.
 - Deploy to the home server with Coolify: Compose app, secrets, persistent volumes, bind to LAN + Tailscale only, `ALLOWED_HOSTS` with its names.
 - README for operating it.

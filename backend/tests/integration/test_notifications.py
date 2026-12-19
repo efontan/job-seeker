@@ -408,6 +408,8 @@ async def test_buttons_change_the_application_status(db) -> None:
 
     await buttons.press(press(2, f"dismiss:{job_id}"))  # a change of mind
     assert await buttons.status(job_id) == "dismissed"
+    changes = await buttons.rows("SELECT status FROM application_status_changes ORDER BY id")
+    assert [change["status"] for change in changes] == ["saved", "dismissed"]
 
 
 async def test_buttons_never_undo_an_application(db) -> None:
@@ -416,6 +418,7 @@ async def test_buttons_never_undo_an_application(db) -> None:
     await buttons.press(press(1, f"dismiss:{job_id}"))
     assert await buttons.status(job_id) == "applied"
     assert "Applied" in buttons.telegram.made("answerCallbackQuery")[0]["text"]
+    assert await buttons.rows("SELECT 1 FROM application_status_changes") == []
 
 
 async def test_only_the_owner_can_press_and_nonsense_is_skipped(db) -> None:
