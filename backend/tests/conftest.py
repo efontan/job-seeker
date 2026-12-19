@@ -12,8 +12,9 @@ from sqlalchemy import create_engine, make_url, text
 
 from job_seeker.db import Database, create_database, execute
 
-# Whatever the environment or a .env file hold, no test can pay for a model.
+# Whatever the environment or a .env file hold, no test can pay for a model or use the bot.
 os.environ["OPENROUTER_API_KEY"] = ""
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = os.environ.get(
@@ -22,7 +23,8 @@ TEST_DATABASE_URL = os.environ.get(
 )
 TABLES = (
     "companies, sources, jobs, listings, collection_runs, events, event_consumers,"
-    " profile_versions, model_calls, pending_assessments, triages, evaluations"
+    " profile_versions, model_calls, pending_assessments, triages, evaluations,"
+    " match_notifications"
 )
 
 
@@ -60,7 +62,8 @@ async def db(database_url: str) -> AsyncIterator[Database]:
             " agent_model = DEFAULT, triage_model = DEFAULT, triage_min_profession = DEFAULT,"
             " triage_min_eligibility = DEFAULT, triage_min_company_origin = DEFAULT,"
             " triage_min_match = DEFAULT, triage_pass = DEFAULT,"
-            " daily_evaluation_limit = DEFAULT, min_seniority = DEFAULT",
+            " daily_evaluation_limit = DEFAULT, min_seniority = DEFAULT,"
+            " notification_threshold = DEFAULT, spend_cap_reached_on = DEFAULT",
         )
     yield db
     await db.dispose()

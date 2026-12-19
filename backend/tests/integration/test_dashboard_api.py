@@ -219,6 +219,15 @@ async def test_the_worker_follows_the_saved_collection_time(client, db) -> None:
     assert (await client.get("/api/settings")).json()["collection_time"] == "00:00"
 
 
+async def test_the_notification_threshold_is_a_match_score(client) -> None:
+    settings = (await client.get("/api/settings")).json()
+    assert (settings["notification_threshold"], settings["telegram_configured"]) == (70, False)
+    saved = await client.patch("/api/settings", json={"notification_threshold": 0})
+    assert saved.json()["notification_threshold"] == 0
+    refused = await client.patch("/api/settings", json={"notification_threshold": 101})
+    assert refused.status_code == 422
+
+
 async def test_frontend_routes_load_the_app_but_unknown_api_paths_do_not(
     database_url, tmp_path
 ) -> None:

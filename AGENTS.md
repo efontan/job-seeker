@@ -34,4 +34,5 @@ Compose names its project after the folder, so each worktree gets its own contai
 
 ## Gotchas
 
+- Worktrees get a copy of `.env`. Blank `TELEGRAM_BOT_TOKEN` in it unless you are testing Telegram: the worker would post to the owner's real group, and only one worker at a time can listen to a bot's buttons.
 - The repository uses SHA-256 git objects. Get a copy with `git clone`, which adopts the remote's format.

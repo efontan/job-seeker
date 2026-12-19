@@ -51,7 +51,7 @@ Ways of working (every phase):
 ## Phase 5 — Telegram notifications
 - Notifier consumer on JobEvaluated: Match Notification once per Job, threshold configurable.
 - Save/Dismiss buttons update Application Status; operational alerts (run failed, cap reached).
-- Key tests: a Job is notified at most once (including after re-evaluation crosses the threshold); the Notifier resumes from its position after a Telegram outage without losing events.
+- Key tests: a Job is notified once (including after re-evaluation crosses the threshold), and again only if Telegram may not have got it; the Notifier resumes from its position after a Telegram outage without losing events.
 - Done when: matched Jobs from the 09:00 run land in the New Jobs topic.
 
 ## Phase 6 — Agent Skills and Channels

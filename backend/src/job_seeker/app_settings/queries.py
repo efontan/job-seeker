@@ -17,6 +17,7 @@ COLUMNS = ", ".join(
         "daily_spend_cap_usd",
         "daily_evaluation_limit",
         "min_seniority",
+        "notification_threshold",
         "agent_model",
         "triage_model",
         *TRIAGE_THRESHOLDS,
@@ -41,6 +42,12 @@ async def update_settings(conn: Connection, changes: dict[str, Any]) -> dict[str
             collection_time = coalesce(CAST(:collection_time AS time), collection_time),
             daily_spend_cap_usd =
                 coalesce(CAST(:daily_spend_cap_usd AS numeric), daily_spend_cap_usd),
+            -- A new cap may be reached again today, and that is worth telling.
+            spend_cap_reached_on = CASE
+                WHEN CAST(:daily_spend_cap_usd AS numeric) <> daily_spend_cap_usd THEN NULL
+                ELSE spend_cap_reached_on END,
+            notification_threshold =
+                coalesce(CAST(:notification_threshold AS int), notification_threshold),
             daily_evaluation_limit =
                 coalesce(CAST(:daily_evaluation_limit AS int), daily_evaluation_limit),
             min_seniority = CASE

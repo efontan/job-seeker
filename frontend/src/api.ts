@@ -118,6 +118,8 @@ export type AppSettings = {
   daily_spend_cap_usd: number;
   daily_evaluation_limit: number;
   min_seniority: Seniority | "none";
+  notification_threshold: number;
+  telegram_configured: boolean;
   agent_model: string;
   agent_configured: boolean;
   triage_model: string;
@@ -197,7 +199,9 @@ export const api = {
   runs: () => request<CollectionRun[]>("/api/collection-runs"),
   triggerRun: () => request<CollectionRun>("/api/collection-runs", "POST"),
   settings: () => request<AppSettings>("/api/settings"),
-  saveSettings: (settings: Omit<AppSettings, "collection_timezone" | "agent_configured">) => request<AppSettings>("/api/settings", "PATCH", settings),
+  saveSettings: (
+    settings: Omit<AppSettings, "collection_timezone" | "agent_configured" | "telegram_configured">,
+  ) => request<AppSettings>("/api/settings", "PATCH", settings),
   spending: () => request<Spending>("/api/spending"),
   profile: () => request<ProfileVersion>("/api/profile"),
   profileVersions: () => request<ProfileVersion[]>("/api/profile/versions"),

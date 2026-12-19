@@ -99,8 +99,8 @@ A single owner: a software engineer based in Argentina, looking for remote roles
   - **New Jobs:** only the bot posts here.
   - **Ask:** the owner talks to the Agent.
 - The bot only acts on messages from the owner's Telegram user id.
-- **Match Notification:** sent once per Job, ever, the first time its Match Score reaches the Notification Threshold (default 70, configurable), whether on first Evaluation or after a re-evaluation. Contents: title, Company, location/remote policy, salary if known, Match Score, rationale, flags (origin unknown, contractor), link, and buttons **Save** and **Dismiss**.
-- Operational messages (Collection Run failed, spend cap reached) go to the New Jobs topic.
+- **Match Notification:** sent once per Job, ever, the first time its Match Score reaches the Notification Threshold (default 70, configurable), whether on first Evaluation or after a re-evaluation. Only when it is unknown whether Telegram got the message is it sent again. Closed Jobs, those that already have an Application Status, and Evaluations made before Telegram was first connected are not announced; Manual Jobs are. Changing the threshold applies to later Evaluations. Contents: title, Company, location/remote policy, salary if known, Match Score, rationale, flags (origin unknown, contractor), link, and buttons **Save** and **Dismiss**, which never change a Job already Applied, Interviewing, Offer or Rejected.
+- Operational messages (Collection Run failed, spend cap reached) go to the New Jobs topic. A run where only some Sources failed is not one. The spend cap is told once per day, and again if the cap changes and is reached again.
 
 ### 4.9 Dashboard
 

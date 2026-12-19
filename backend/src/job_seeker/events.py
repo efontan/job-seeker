@@ -56,6 +56,14 @@ class JobEvaluated(DomainEvent):
     job_id: int
 
 
+@dataclass(frozen=True)
+class SpendCapHit(DomainEvent):
+    """Model work paused at the Spend Cap. Published once per day for each cap."""
+
+    cap_usd: str
+    spent_usd: str
+
+
 class EventPublisher(Protocol):
     async def publish(self, conn: Connection, event: DomainEvent) -> None:
         """Publish `event` as part of the transaction open on `conn`."""
@@ -91,24 +99,35 @@ class OutboxPublisher:
 
 
 class OutboxConsumer[Event: DomainEvent]:
-    """Reads one type of event from the outbox, from where it left off under `name`."""
+    """Reads one type of event from the outbox, from where it left off under `name`. The first
+    time, that is the oldest event, or with `from_now` the next one to be published."""
 
-    def __init__(self, db: Database, name: str, event_type: type[Event]) -> None:
+    def __init__(
+        self, db: Database, name: str, event_type: type[Event], *, from_now: bool = False
+    ) -> None:
         self._db = db
         self._name = name
         self._event_type = event_type
+        self._from_now = from_now
 
     async def consume(self, handler: EventHandler[Event]) -> None:
+        # Apart from the first batch: if handling it fails, the place to start from must stay.
+        async with self._db.begin() as conn:
+            await execute(
+                conn,
+                """
+                INSERT INTO event_consumers (name, position)
+                SELECT :name, CASE WHEN CAST(:from_now AS boolean)
+                                   THEN coalesce((SELECT max(id) FROM events), 0) ELSE 0 END
+                ON CONFLICT DO NOTHING
+                """,
+                {"name": self._name, "from_now": self._from_now},
+            )
         while await self._consume_batch(handler):
             pass
 
     async def _consume_batch(self, handler: EventHandler[Event]) -> int:
         async with self._db.begin() as conn:
-            await execute(
-                conn,
-                "INSERT INTO event_consumers (name) VALUES (:name) ON CONFLICT DO NOTHING",
-                {"name": self._name},
-            )
             consumer = await fetch_one(
                 conn,
                 "SELECT position FROM event_consumers WHERE name = :name FOR UPDATE",
@@ -136,8 +155,8 @@ class OutboxConsumer[Event: DomainEvent]:
         return len(rows)
 
 
-async def wake_on_events(database_url: str, wake: asyncio.Event) -> None:
-    """Set `wake` whenever an event is published, until cancelled. Only a shortcut: while the
+async def wake_on_events(database_url: str, *wakes: asyncio.Event) -> None:
+    """Set all `wakes` whenever an event is published, until cancelled. Only a shortcut: while the
     connection is down, consumers still find their events when they next look."""
     url = make_url(database_url).set(drivername="postgresql")
     while True:
@@ -146,8 +165,13 @@ async def wake_on_events(database_url: str, wake: asyncio.Event) -> None:
                 url.render_as_string(hide_password=False), autocommit=True, connect_timeout=5
             ) as conn:
                 await conn.execute(f"LISTEN {NOTIFY_CHANNEL}")
-                wake.set()  # for what was published while not listening
+                _set_all(wakes)  # for what was published while not listening
                 async for _ in conn.notifies():
-                    wake.set()
+                    _set_all(wakes)
         logger.warning("not listening for events; reconnecting")
         await asyncio.sleep(RECONNECT_SECONDS)
+
+
+def _set_all(wakes: Sequence[asyncio.Event]) -> None:
+    for wake in wakes:
+        wake.set()

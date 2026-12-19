@@ -117,7 +117,7 @@ _Avoid_: Interface, frontend, integration
 ### Notification
 
 **Match Notification**:
-The single Telegram message announcing a Job, sent the first time its Match Score reaches the Notification Threshold. A Job is never notified twice.
+The single Telegram message announcing a Job, sent the first time its Match Score reaches the Notification Threshold. A Job is not notified twice, except when it is unknown whether Telegram got the message: then it is sent again. Jobs that already have an Application Status are not notified.
 _Avoid_: Alert, post
 
 **Notification Threshold**:

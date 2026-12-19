@@ -33,6 +33,7 @@ class Spending:
 
 class SpendCapReached(Exception):
     def __init__(self, spending: Spending, max_cost_usd: Decimal) -> None:
+        self.spending = spending
         super().__init__(
             f"The daily spend cap of ${spending.cap_usd} has no room for this: "
             f"${spending.today_usd:.4f} is spent and it could cost up to ${max_cost_usd:.4f}. "
