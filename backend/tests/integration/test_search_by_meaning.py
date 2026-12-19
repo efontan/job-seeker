@@ -10,7 +10,6 @@ import pytest
 from pydantic import SecretStr
 
 from job_seeker.agent import AgentError
-from job_seeker.agent.interface import EMBEDDING_SIZE
 from job_seeker.agent.openrouter_agent import (
     OpenRouterAgent,
     openrouter_embeddings,
@@ -24,6 +23,7 @@ from tests.integration.test_skills import Talk
 pytestmark = pytest.mark.integration
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
+SIZE = 1024  # of the column
 TOPICS = ("payments", "games", "health")
 
 
@@ -37,6 +37,7 @@ class Embeddings:
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.status = 200
+        self.without_usage = False
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
@@ -47,13 +48,17 @@ class Embeddings:
             {"object": "embedding", "index": n, "embedding": self._vector(text)}
             for n, text in enumerate(body["input"])
         ]
+        if self.without_usage:
+            return httpx2.Response(
+                200, json={"object": "list", "model": body["model"], "data": data}
+            )
         usage = {"prompt_tokens": 12, "total_tokens": 12, "cost": 0.0000012}
         answer = {"object": "list", "model": body["model"], "data": data[::-1], "usage": usage}
         return httpx2.Response(200, json=answer)
 
     def _vector(self, text: str) -> list[float]:
         topics = [0.1 + (topic in text.lower()) for topic in TOPICS]
-        return topics + [0.0] * (EMBEDDING_SIZE - len(topics))
+        return topics + [0.0] * (SIZE - len(topics))
 
     def agent(self, db, model=None) -> OpenRouterAgent:
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle))
@@ -118,6 +123,13 @@ async def test_embedding_waits_longer_after_each_failure(db, embeddings) -> None
     talk.now += timedelta(hours=1)
     await embedder.run_pending()
     assert len(await talk.rows("SELECT job_id FROM job_embeddings")) == 1
+
+
+async def test_an_embedding_of_unknown_cost_counts_as_the_most_it_could_be(db, embeddings) -> None:
+    embeddings.without_usage = True
+    await embeddings.agent(db).embed(["Games"])
+    spent = await SpendLedger(db, ART).today()
+    assert spent.today_usd == Decimal("0.00015")  # 5 bytes and the 10 tokens around them
 
 
 async def test_embeddings_respect_the_spend_cap(db, embeddings) -> None:

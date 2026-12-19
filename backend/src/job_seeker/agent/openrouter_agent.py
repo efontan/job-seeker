@@ -276,10 +276,11 @@ class OpenRouterAgent:
                 await self._ledger.release(call_id)
             logger.error("agent operation embed failed: %s", type(exc).__name__)
             raise AgentError(f"The model {EMBEDDING_MODEL} failed: {exc}") from exc
-        cost = (response.usage.model_extra or {}).get("cost")  # OpenRouter's own addition
+        usage = getattr(response, "usage", None)  # missing from some providers' answers
+        cost = usage and (usage.model_extra or {}).get("cost")  # OpenRouter's own addition
         await self._ledger.settle(
             call_id,
-            input_tokens=response.usage.prompt_tokens,
+            input_tokens=usage.prompt_tokens if usage else 0,
             output_tokens=0,
             cost_usd=None if cost is None else Decimal(str(cost)),
         )

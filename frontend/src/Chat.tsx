@@ -5,17 +5,23 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { useNavigate } from "react-router";
 import type { Profile } from "./api";
 
-type Turn = { question: string; answer: string; failed?: boolean };
+type Turn = {
+  question: string;
+  answer: string; // or why there is none
+  failed: boolean;
+  profile: Profile | null; // as the Agent proposed it
+};
 type Pending = { question: string; text: string; skill: string | null };
 type Message =
-  | { type: "history"; turns: Turn[] }
+  | { type: "conversation"; turns: Turn[] }
   | { type: "text"; text: string }
   | { type: "skill"; skill: string }
-  | { type: "profile"; profile: Profile }
+  | { type: "profile"; profile: Profile; changed: (keyof Profile)[] }
   | { type: "answer"; answer: string }
   | { type: "error"; detail: string };
 
 const RECONNECT_MS = 2000;
+const MAX_SHOWN_TURNS = 100; // the server sends no more
 // Text formatting and links only.
 const ANSWER_TAGS = [
   "a", "b", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i",
@@ -34,8 +40,13 @@ const DOING: Record<string, string> = {
 export function Chat(props: {
   channel: "dashboard" | "profile";
   hint: string;
-  /** The Profile in the form, and what to do with the one the Agent makes of it. */
-  form?: { profile: Profile; fill: (proposed: Profile, from: Profile) => void };
+  form?: {
+    profile: Profile;
+    /** The Agent changed these fields of the Profile that was `sent`. */
+    fill: (proposed: Profile, changed: (keyof Profile)[], sent: Profile) => void;
+    /** The owner wants all of a Profile proposed before. */
+    load: (proposed: Profile) => void;
+  };
 }) {
   const { channel } = props;
   const queryClient = useQueryClient();
@@ -45,17 +56,20 @@ export function Chat(props: {
   const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
   const sentProfile = useRef<Profile | null>(null);
+  const proposed = useRef<Profile | null>(null);
 
   const receive = (message: Message) => {
     switch (message.type) {
-      case "history":
+      case "conversation": {
         // A question that got lost, as when the server restarts, goes back to be sent again.
-        if (pending && message.turns.at(-1)?.question !== pending.question) {
-          setText((typed) => typed || pending.question);
-        }
+        const added = message.turns.length > (turns?.length ?? 0);
+        const full = message.turns.length >= MAX_SHOWN_TURNS;
+        const answered = message.turns.at(-1)?.question === pending?.question && (added || full);
+        if (pending && !answered) setText((typed) => typed || pending.question);
         setTurns(message.turns);
         setPending(null);
         break;
+      }
       case "text":
         setPending((now) => now && { ...now, text: now.text + message.text, skill: null });
         break;
@@ -63,14 +77,19 @@ export function Chat(props: {
         setPending((now) => now && { ...now, text: "", skill: message.skill });
         break;
       case "profile":
-        if (sentProfile.current) props.form?.fill(message.profile, sentProfile.current);
+        proposed.current = message.profile;
+        if (sentProfile.current) {
+          props.form?.fill(message.profile, message.changed, sentProfile.current);
+        }
         break;
       case "answer":
       case "error": {
         const failed = message.type === "error";
         const answer = message.type === "error" ? message.detail : message.answer;
         if (pending) {
-          setTurns((before) => [...(before ?? []), { question: pending.question, answer, failed }]);
+          const turn = { question: pending.question, answer, failed, profile: proposed.current };
+          setTurns((before) => [...(before ?? []), turn]);
+          if (failed) setText((typed) => typed || pending.question);
         }
         setPending(null);
         // The Agent may have changed anything. The Profile in the form is only the owner's.
@@ -115,7 +134,8 @@ export function Chat(props: {
   const send = () => {
     const question = text.trim();
     if (!ready || !question) return;
-    sentProfile.current = props.form?.profile ?? null;
+    sentProfile.current = props.form ? withoutUnfinished(props.form.profile) : null;
+    proposed.current = null;
     socket.current?.send(
       JSON.stringify({ type: "ask", text: question, profile: sentProfile.current }),
     );
@@ -125,7 +145,7 @@ export function Chat(props: {
 
   return (
     <div className="chat">
-      <Log turns={turns} pending={pending} hint={props.hint} />
+      <Log turns={turns} pending={pending} hint={props.hint} load={props.form?.load} />
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -169,11 +189,27 @@ export function Chat(props: {
   );
 }
 
-function Log(props: { turns: Turn[] | null; pending: Pending | null; hint: string }) {
+/** The form can have entries that were added and not named yet, which are not valid. */
+function withoutUnfinished(profile: Profile): Profile {
+  return {
+    ...profile,
+    work_history: profile.work_history.filter((job) => job.company.trim() && job.title.trim()),
+    technologies: profile.technologies.filter((technology) => technology.name.trim()),
+    languages: profile.languages.filter((language) => language.name.trim()),
+  };
+}
+
+function Log(props: {
+  turns: Turn[] | null;
+  pending: Pending | null;
+  hint: string;
+  load?: (proposed: Profile) => void;
+}) {
   const { turns, pending } = props;
   const log = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const asked = pending?.question;
+  const lastProposal = turns?.findLastIndex((turn) => turn.profile);
   useLayoutEffect(() => {
     if (asked !== undefined) atEnd.current = true; // what was just sent must be seen
   }, [asked]);
@@ -204,6 +240,12 @@ function Log(props: { turns: Turn[] | null; pending: Pending | null; hint: strin
             </p>
           ) : (
             <Markdown text={turn.answer} />
+          )}
+          {/* It was filled in already, unless the owner was away. */}
+          {index === lastProposal && turn.profile && props.load && (
+            <button type="button" className="quiet" onClick={() => props.load!(turn.profile!)}>
+              Load this Profile into the form
+            </button>
           )}
         </div>
       ))}

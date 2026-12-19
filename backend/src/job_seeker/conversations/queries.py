@@ -1,5 +1,6 @@
 """Queries over conversations and their turns."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -30,8 +31,8 @@ async def read_turns(conn: Connection, conversation_id: int, limit: int) -> list
     return await fetch_all(
         conn,
         """
-        SELECT question, answer FROM (
-            SELECT id, question, answer FROM conversation_turns
+        SELECT question, answer, failed, profile FROM (
+            SELECT id, question, answer, failed, profile FROM conversation_turns
             WHERE conversation_id = :conversation_id ORDER BY id DESC LIMIT :limit
         ) latest ORDER BY id
         """,
@@ -42,34 +43,45 @@ async def read_turns(conn: Connection, conversation_id: int, limit: int) -> list
 async def recent_memory(
     conn: Connection, conversation_id: int, *, max_turns: int, max_chars: int
 ) -> list[dict[str, Any]]:
-    """The question and memory of the latest turns that fit in `max_chars`, oldest first."""
+    """The latest turns that fit in `max_chars`, oldest first. The last one always does."""
     return await fetch_all(
         conn,
         """
-        SELECT question, memory FROM (
-            SELECT id, question, memory,
+        SELECT question, memory, failed FROM (
+            SELECT id, question, memory, failed,
+                   row_number() OVER (ORDER BY id DESC) AS back,
                    sum(length(CAST(memory AS text))) OVER (ORDER BY id DESC) AS chars
             FROM conversation_turns WHERE conversation_id = :conversation_id
             ORDER BY id DESC LIMIT :max_turns
-        ) latest WHERE chars <= :max_chars ORDER BY id
+        ) latest WHERE chars <= :max_chars OR back = 1 ORDER BY id
         """,
         {"conversation_id": conversation_id, "max_turns": max_turns, "max_chars": max_chars},
     )
 
 
 async def add_turn(
-    conn: Connection, conversation_id: int, *, question: str, answer: str, memory: list[Any]
+    conn: Connection,
+    conversation_id: int,
+    *,
+    question: str,
+    answer: str,
+    memory: Sequence[Any] = (),
+    failed: bool = False,
+    profile: dict[str, Any] | None = None,
 ) -> None:
     await execute(
         conn,
         """
-        INSERT INTO conversation_turns (conversation_id, question, answer, memory)
-        VALUES (:conversation_id, :question, :answer, :memory)
+        INSERT INTO conversation_turns
+            (conversation_id, question, answer, memory, failed, profile)
+        VALUES (:conversation_id, :question, :answer, :memory, :failed, :profile)
         """,
         {
             "conversation_id": conversation_id,
             "question": question,
             "answer": answer,
-            "memory": Jsonb(memory),
+            "memory": Jsonb(list(memory)),
+            "failed": failed,
+            "profile": profile and Jsonb(profile),
         },
     )

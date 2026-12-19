@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -25,6 +25,7 @@ MAX_SHOWN_TURNS = 100
 # What the Agent remembers of a conversation, so a long one does not cost more and more.
 MAX_REMEMBERED_TURNS = 20
 MAX_REMEMBERED_CHARS = 300_000
+MAX_QUOTED_CHARS = 500
 
 
 class Channel(StrEnum):
@@ -49,11 +50,24 @@ STYLES = {
 }
 
 
+# What the Agent is told of a turn that failed, since its tools may have done something.
+FAILED = "Your answer to this failed, maybe after doing part of it. Check before you do it again: "
+
+
 @dataclass(frozen=True)
 class ProfileProposed:
-    """The Profile as the Agent suggests it. The owner reviews and saves it."""
+    """The Profile as the Agent suggests it, and the names of the fields it changed. The owner
+    reviews and saves it."""
 
     profile: Profile
+    changed: frozenset[str]
+
+
+@dataclass(frozen=True)
+class AnswerFailed:
+    """There is no answer. The reason is fit to show the owner."""
+
+    reason: str
 
 
 class Conversations:
@@ -73,26 +87,27 @@ class Conversations:
         self._tz = tz
         self._clock = clock
         # One turn at a time in each Channel, so every turn knows the one before.
-        self._turns: defaultdict[Channel, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._locks: defaultdict[Channel, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def history(self, channel: Channel) -> list[dict[str, Any]]:
+    async def turns(self, channel: Channel) -> list[dict[str, Any]]:
         """The turns of the current conversation, waiting for the one being answered."""
-        async with self._turns[channel], self._db.begin() as conn:
+        async with self._locks[channel], self._db.begin() as conn:
             conversation_id = await queries.latest_conversation(conn, channel)
             if conversation_id is None:
                 return []
             return await queries.read_turns(conn, conversation_id, MAX_SHOWN_TURNS)
 
     async def start_new(self, channel: Channel) -> None:
-        async with self._turns[channel], self._db.begin() as conn:
+        async with self._locks[channel], self._db.begin() as conn:
             await queries.add_conversation(conn, channel)
 
     async def ask(
         self, channel: Channel, text: str, profile: Profile | None = None
-    ) -> AsyncIterator[ChatEvent | ProfileProposed]:
-        """What the Agent answers to `text`. The turn is kept once it is complete. `profile` is
-        the one in the form, unsaved edits included, when there is a form to fill in."""
-        async with self._turns[channel]:
+    ) -> AsyncIterator[ChatEvent | ProfileProposed | AnswerFailed]:
+        """What the Agent answers to `text`, ending with AnswerFinished or AnswerFailed. The turn
+        is kept either way. `profile` is the one in the form, unsaved edits included, when there
+        is a form to fill in."""
+        async with self._locks[channel]:
             async with self._db.begin() as conn:
                 conversation_id = await queries.latest_conversation(conn, channel)
                 if conversation_id is None:
@@ -104,42 +119,65 @@ class Conversations:
                     max_chars=MAX_REMEMBERED_CHARS,
                 )
             draft = None if profile is None else ProfileDraft(profile)
-            now = self._clock()
-            local_time = f"{now.astimezone(self._tz):%A %Y-%m-%d %H:%M}"
-            context = SkillContext(
-                db=self._db,
-                agent=self._agent,
-                pages=self._pages,
-                publisher=self._publisher,
-                now=now,
-                owner_messages=[*(turn["question"] for turn in turns), text],
-                draft=draft,
-            )
-            answering = self._agent.chat(
-                text,
-                instructions=f"{STYLES[channel]}\nIt is {local_time}.",
-                skills=load_skills(context),
-                memory=[message for turn in turns for message in turn["memory"]],
-            )
-            async with aclosing(answering) as events:
-                async for event in events:
-                    if isinstance(event, AnswerFinished):
-                        async with self._db.begin() as conn:
-                            await queries.add_turn(
-                                conn,
-                                conversation_id,
-                                question=text,
-                                answer=make_storable(event.answer),
-                                memory=make_storable(event.memory),
-                            )
-                        if draft is not None and draft.changed:
-                            yield ProfileProposed(draft.profile)
-                    yield event
+            try:
+                async with aclosing(self._answer(channel, text, turns, draft)) as events:
+                    async for event in events:
+                        if isinstance(event, AnswerFinished):
+                            proposed = draft is not None and draft.changed
+                            async with self._db.begin() as conn:
+                                await queries.add_turn(
+                                    conn,
+                                    conversation_id,
+                                    question=text,
+                                    answer=make_storable(event.answer),
+                                    memory=make_storable(event.memory),
+                                    profile=draft.profile.model_dump(mode="json")
+                                    if proposed
+                                    else None,
+                                )
+                            if proposed:
+                                yield ProfileProposed(draft.profile, frozenset(draft.changed))
+                        yield event
+            except Exception as exc:
+                reason = _reason(exc)
+                async with self._db.begin() as conn:
+                    await queries.add_turn(
+                        conn, conversation_id, question=text, answer=reason, failed=True
+                    )
+                yield AnswerFailed(reason)
+
+    def _answer(
+        self,
+        channel: Channel,
+        text: str,
+        turns: Sequence[dict[str, Any]],
+        draft: ProfileDraft | None,
+    ) -> AsyncIterator[ChatEvent]:
+        now = self._clock()
+        context = SkillContext(
+            db=self._db,
+            agent=self._agent,
+            pages=self._pages,
+            publisher=self._publisher,
+            now=now,
+            owner_messages=[*(turn["question"] for turn in turns), text],
+            draft=draft,
+        )
+        notes = [
+            STYLES[channel],
+            f"It is {now.astimezone(self._tz):%A %Y-%m-%d %H:%M}.",
+            *(FAILED + turn["question"][:MAX_QUOTED_CHARS] for turn in turns if turn["failed"]),
+        ]
+        return self._agent.chat(
+            text,
+            instructions="\n".join(notes),
+            skills=load_skills(context),
+            memory=[message for turn in turns for message in turn["memory"]],
+        )
 
 
-def failure_message(exc: Exception) -> str:
-    """What to tell the owner when an answer fails."""
+def _reason(exc: Exception) -> str:
     if isinstance(exc, AgentError | SpendCapReached):
-        return str(exc)
+        return make_storable(str(exc))
     logger.error("a conversation failed", exc_info=exc)
     return "Something went wrong. Try again."

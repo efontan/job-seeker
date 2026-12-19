@@ -1,17 +1,28 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import Field
 
 from job_seeker.agent.interface import AgentError
-from job_seeker.application_status import ApplicationStatus
 from job_seeker.assessment.models import JobFacts
 from job_seeker.html_text import html_to_text
 from job_seeker.jobs import queries
-from job_seeker.jobs.filters import JobFilters, Words
+from job_seeker.jobs.filters import (
+    Closed,
+    Days,
+    Eligibility,
+    JobFilters,
+    Offset,
+    Score,
+    Sort,
+    StatusFilter,
+    View,
+    Words,
+)
 from job_seeker.profile import Profile
 from job_seeker.profile.queries import current_version
 from job_seeker.skills.context import SkillContext, Tools
 from job_seeker.skills.types import JobId
+from job_seeker.sources.queries import read_sources
 
 MAX_DESCRIPTION_CHARS = 20_000
 
@@ -20,20 +31,19 @@ def tools(context: SkillContext) -> Tools:
     async def search_jobs(
         meaning: Words | None = None,
         words: Words = "",
-        view: Literal["relevant", "all"] = "all",
-        application_status: list[ApplicationStatus | Literal["none"]] | None = None,
-        eligibility: list[
-            Literal["eligible", "ineligible", "triage_rejected", "pending", "skipped"]
-        ]
-        | None = None,
-        min_match_score: Annotated[int, Field(ge=0, le=100)] | None = None,
-        max_match_score: Annotated[int, Field(ge=0, le=100)] | None = None,
-        closed: Literal["open", "closed", "all"] = "open",
-        posted_within_days: Annotated[int, Field(ge=1, le=3650)] | None = None,
-        found_within_days: Annotated[int, Field(ge=1, le=3650)] | None = None,
-        sort: Literal["found", "match", "posted", "company", "title"] = "found",
+        view: View = "all",
+        sources: list[str] | None = None,
+        application_status: list[StatusFilter] | None = None,
+        eligibility: list[Eligibility] | None = None,
+        min_match_score: Score | None = None,
+        max_match_score: Score | None = None,
+        possibly_outdated: bool = False,
+        closed: Closed = "open",
+        posted_within_days: Days | None = None,
+        found_within_days: Days | None = None,
+        sort: Sort = "found",
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        offset: Annotated[int, Field(ge=0, le=1_000_000)] = 0,
+        offset: Offset = 0,
     ) -> dict[str, Any]:
         """Search the Jobs in the app. All the filters given must hold.
 
@@ -41,15 +51,27 @@ def tools(context: SkillContext) -> Tools:
             meaning: What the Jobs should be about, in a few words: "payments infrastructure". The
                 closest come first, whatever `sort` says, and none is left out for being far.
             words: All of them must appear in the title, Company, location or description.
+            sources: Names of the Sources that list the Job, such as "Himalayas". Any of these.
             application_status: Any of these. "none" is for Jobs without one.
+            possibly_outdated: Only Jobs evaluated against an older Profile Version.
             found_within_days: When the app found the Job. 1 is the last 24 hours.
             limit: How many Jobs to give, 100 at most.
             offset: How many Jobs to skip, to get the ones after them.
             sort: "found" and "posted" put the newest first, "match" the best.
         """
+        source_ids = []
+        if sources:
+            async with context.db.begin() as conn:
+                known = {s["name"].lower(): s for s in await read_sources(conn)}
+            if not all(name.lower() in known for name in sources):
+                names = ", ".join(source["name"] for source in known.values())
+                return {"error": f"There is no such Source. The Sources are: {names}."}
+            source_ids = [known[name.lower()]["id"] for name in sources]
         filters = JobFilters(
             q=words,
             view=view,
+            source_id=source_ids,
+            outdated=possibly_outdated,
             application_status=application_status or [],
             eligibility=eligibility or [],
             min_match_score=min_match_score,
@@ -112,6 +134,7 @@ def _summary(job: dict[str, Any]) -> dict[str, Any]:
         "application_status": job["application_status"],
         "eligibility": job["eligibility"],
         "skipped_because": job["skip_reason"],
+        "sources": sorted({listing["source"]["name"] for listing in job["listings"]}) or None,
         "url": next((listing["url"] for listing in job["listings"]), None),
     }
     if evaluation := job["evaluation"]:

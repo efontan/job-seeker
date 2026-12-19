@@ -58,6 +58,8 @@ CREATE TABLE public.conversation_turns (
     question text NOT NULL,
     answer text NOT NULL,
     memory jsonb NOT NULL,
+    failed boolean DEFAULT false NOT NULL,
+    profile jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 

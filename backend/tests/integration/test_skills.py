@@ -56,7 +56,7 @@ class Talk(Pipeline):
         """The model makes `calls` one after another. Gives what each of them answered."""
         self.model.steps = [*calls, ["Done"]]
         self.events = [event async for event in self.conversations.ask(channel, text, profile)]
-        return self.model.results()[-len(calls) :]
+        return self.model.results()[-len(calls) :] if calls else []
 
 
 @pytest.fixture
@@ -94,6 +94,28 @@ async def test_jobs_are_found_and_changed_in_bulk(talk) -> None:
     rows = await talk.rows("SELECT id, application_status FROM jobs ORDER BY id")
     assert [row["application_status"] for row in rows] == ["dismissed", "dismissed", None]
     assert rows[2]["id"] == python
+
+
+async def test_jobs_are_found_by_source(talk) -> None:
+    job_id = await talk.collect("Rust")
+    await talk.collect("Go")
+    await talk.list_on_sources(job_id, "senior")
+    found, unknown = await talk.say(
+        "What came from there?",
+        ("search_jobs", {"sources": ["SOURCE 0"]}),
+        ("search_jobs", {"sources": ["LinkedIn"]}),
+    )
+    assert [(job["id"], job["sources"]) for job in found["jobs"]] == [(job_id, ["source 0"])]
+    assert "source 0" in unknown["error"]
+
+
+async def test_the_last_turn_is_remembered_however_long_it_was(talk, monkeypatch) -> None:
+    monkeypatch.setattr("job_seeker.conversations.service.MAX_REMEMBERED_CHARS", 10)
+    job_id = await talk.collect("Rust")
+    await talk.say("Forgotten")
+    await talk.say("Read it", ("read_job", {"job_id": job_id}))
+    await talk.say("And?")
+    assert "Read it" in talk.model.seen() and "Forgotten" not in talk.model.seen()
 
 
 async def test_an_application_status_can_be_cleared(talk) -> None:
@@ -202,6 +224,7 @@ async def test_the_profile_is_proposed_but_not_saved(talk) -> None:
     assert current["summary"] == "Edited by hand"
     [proposed] = [event for event in talk.events if isinstance(event, ProfileProposed)]
     assert proposed.profile.target_roles == ["Platform"]
+    assert proposed.changed == {"target_roles", "eligibility"}
     assert proposed.profile.summary == "Edited by hand"
     assert proposed.profile.eligibility.remote_regions == ["Argentina"]
     assert proposed.profile.eligibility.hybrid_city == "Rosario"

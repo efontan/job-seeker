@@ -73,16 +73,20 @@ function ProfileEditor({ saved }: { saved: ProfileVersion }) {
           hint="Paste your CV or say what you are looking for. The Agent asks about the rest and fills in the form below; nothing is saved until you save."
           form={{
             profile,
-            // Only what the Agent changed, to keep what was typed while it answered.
-            fill: (proposed, from) => {
-              const changed = Object.entries(proposed).filter(
-                ([field, value]) =>
-                  JSON.stringify(value) !== JSON.stringify(from[field as keyof Profile]),
+            // What was typed while the Agent answered wins over what it proposes.
+            fill: (proposed, changed, sent) => {
+              const free = changed.filter(
+                (field) => JSON.stringify(profile[field]) === JSON.stringify(sent[field]),
               );
-              if (changed.length > 0) {
-                replace({ ...profile, ...Object.fromEntries(changed) }, FILLED_IN);
-              }
+              const filled = Object.fromEntries(free.map((field) => [field, proposed[field]]));
+              replace(
+                { ...profile, ...filled },
+                free.length === changed.length
+                  ? FILLED_IN
+                  : "Filled in by the Agent, except for what you were editing. Review it, then save.",
+              );
             },
+            load: (proposed) => replace(proposed, FILLED_IN),
           }}
         />
       </section>

@@ -82,7 +82,7 @@ async def test_the_owner_is_answered_in_the_ask_topic(ask) -> None:
 
     await ask.send(message("Which one?"))
     assert "Save the Rust one" in ask.model.seen()
-    assert await ask.conversations.history(Channel.DASHBOARD) == []
+    assert await ask.conversations.turns(Channel.DASHBOARD) == []
 
 
 @pytest.mark.parametrize(

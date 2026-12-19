@@ -1,7 +1,7 @@
 """What the tools of the Skills work with."""
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -19,7 +19,7 @@ class ProfileDraft:
     """The Profile in the form, which the Agent can change but not save."""
 
     profile: Profile
-    changed: bool = False
+    changed: set[str] = field(default_factory=set)  # names of fields
 
 
 @dataclass(frozen=True)

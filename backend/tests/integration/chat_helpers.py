@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from decimal import Decimal
 from typing import Any
 
@@ -29,7 +30,7 @@ class ScriptedModel:
         self.hold: asyncio.Event | None = None
 
     async def _stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
-        self.requests.append(messages)
+        self.requests.append(deepcopy(messages))  # they change once the answer is complete
         self.infos.append(info)
         step = self.steps.pop(0)
         if isinstance(step, Exception):

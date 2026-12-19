@@ -34,6 +34,8 @@ def upgrade() -> None:
             question text NOT NULL,
             answer text NOT NULL,
             memory jsonb NOT NULL,  -- what the Agent needs to go on; only it can read it
+            failed boolean NOT NULL DEFAULT false,  -- then the answer says why
+            profile jsonb,  -- as the Agent proposed it
             created_at timestamptz NOT NULL DEFAULT now()
         );
         CREATE INDEX ix_conversation_turns_conversation_id

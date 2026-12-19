@@ -46,6 +46,10 @@ class Chat:
         return received
 
 
+def turn(question: str, answer: str, *, failed: bool = False, profile: Any = None) -> dict:
+    return {"question": question, "answer": answer, "failed": failed, "profile": profile}
+
+
 type Connect = Callable[..., Any]
 
 
@@ -76,7 +80,7 @@ async def test_a_reply_is_streamed_as_it_is_written_and_kept(open_chat, model) -
     model.steps = [["Hola, ", "¿qué buscás?"]]
     model.hold = asyncio.Event()
     async with open_chat() as chat:
-        assert await chat.read() == {"type": "history", "turns": []}
+        assert await chat.read() == {"type": "conversation", "turns": []}
         await chat.send(type="ask", text="Hola")
         # The rest is not written yet.
         assert await chat.read() == {"type": "text", "text": "Hola, "}
@@ -85,8 +89,8 @@ async def test_a_reply_is_streamed_as_it_is_written_and_kept(open_chat, model) -
         assert await chat.read() == {"type": "answer", "answer": "Hola, ¿qué buscás?"}
 
     async with open_chat() as chat:
-        turns = [{"question": "Hola", "answer": "Hola, ¿qué buscás?"}]
-        assert await chat.read() == {"type": "history", "turns": turns}
+        turns = [turn("Hola", "Hola, ¿qué buscás?")]
+        assert await chat.read() == {"type": "conversation", "turns": turns}
         model.steps = [["Sí"]]
         await chat.ask("¿Te acordás?")
     assert "qué buscás" in model.seen()
@@ -101,8 +105,8 @@ async def test_an_answer_is_completed_when_the_owner_leaves(open_chat, model) ->
         await chat.read()
     async with open_chat() as chat:  # it waits for the answer
         model.hold.set()
-        turns = [{"question": "Count", "answer": "One, two"}]
-        assert await chat.read() == {"type": "history", "turns": turns}
+        turns = [turn("Count", "One, two")]
+        assert await chat.read() == {"type": "conversation", "turns": turns}
 
 
 async def test_a_new_conversation_forgets_the_one_before(open_chat, model) -> None:
@@ -111,7 +115,7 @@ async def test_a_new_conversation_forgets_the_one_before(open_chat, model) -> No
         await chat.read()
         await chat.ask("My name is Ana")
         await chat.send(type="new")
-        assert await chat.read() == {"type": "history", "turns": []}
+        assert await chat.read() == {"type": "conversation", "turns": []}
         await chat.ask("What is my name?")
     assert "Ana" not in model.seen()
 
@@ -122,7 +126,42 @@ async def test_each_channel_has_its_own_conversation(open_chat, model) -> None:
         await chat.read()
         await chat.ask("My name is Ana")
     async with open_chat("profile") as chat:
-        assert await chat.read() == {"type": "history", "turns": []}
+        assert await chat.read() == {"type": "conversation", "turns": []}
+
+
+async def test_a_failed_answer_is_kept_and_the_agent_knows_of_it(open_chat, model) -> None:
+    """What its tools did before it failed stays done."""
+    model.steps = [("start_collection_run", {}), RuntimeError("boom"), ["Checking"]]
+    async with open_chat() as chat:
+        await chat.read()
+        await chat.ask("Look for new Jobs")
+    async with open_chat() as chat:
+        failed = turn("Look for new Jobs", "Something went wrong. Try again.", failed=True)
+        assert await chat.read() == {"type": "conversation", "turns": [failed]}
+        await chat.ask("Well?")
+    assert "Look for new Jobs" in model.seen()
+
+
+async def test_a_profile_proposed_while_away_can_still_be_used(open_chat, model) -> None:
+    model.steps = [("change_profile", {"summary": "Platform engineer"}), ["Filled ", "in"]]
+    model.hold = asyncio.Event()
+    async with open_chat("profile") as chat:
+        await chat.read()
+        await chat.send(type="ask", text="I do platform", profile={})
+        while (await chat.read())["type"] != "text":
+            pass
+    async with open_chat("profile") as chat:
+        model.hold.set()
+        [kept] = (await chat.read())["turns"]
+    assert kept["profile"]["summary"] == "Platform engineer"
+
+
+async def test_an_unusable_profile_form_is_explained(open_chat, model) -> None:
+    async with open_chat("profile") as chat:
+        await chat.read()
+        profile = {"technologies": [{"name": ""}]}
+        [error] = await chat.ask("Hello", profile=profile)
+    assert "Profile form" in error["detail"]
 
 
 async def test_a_failed_answer_is_explained_and_the_chat_goes_on(open_chat, model) -> None:
@@ -159,7 +198,7 @@ async def test_what_the_model_writes_can_always_be_kept(open_chat, model) -> Non
         await chat.read()
         await chat.ask("Hello")
     async with open_chat() as chat:
-        assert (await chat.read())["turns"] == [{"question": "Hello", "answer": "ab"}]
+        assert (await chat.read())["turns"] == [turn("Hello", "ab")]
 
 
 async def test_other_sites_cannot_open_the_chat(open_chat, host) -> None:
@@ -169,7 +208,7 @@ async def test_other_sites_cannot_open_the_chat(open_chat, host) -> None:
                 pass
         assert refused.value.response.status_code == 403
     async with open_chat(additional_headers={"Origin": f"http://{host}"}) as chat:
-        assert (await chat.read())["type"] == "history"
+        assert (await chat.read())["type"] == "conversation"
 
 
 async def test_the_chat_only_answers_to_known_host_names(host) -> None:

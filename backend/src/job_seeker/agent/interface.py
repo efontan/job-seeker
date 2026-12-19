@@ -11,8 +11,6 @@ from job_seeker.profile import Name, Profile
 
 # How Evaluations are called in the ledger of Model Calls.
 EVALUATION_CALL = "evaluate"
-# How many numbers each embedding has. The job_embeddings table has the same size (ADR 0008).
-EMBEDDING_SIZE = 1024
 
 
 class AgentError(Exception):
@@ -98,5 +96,6 @@ class Agent(Protocol):
         ...
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """An embedding of each text. The closer two are, the closer their meanings."""
+        """An embedding of each text, of the size that the job_embeddings table has (ADR 0008).
+        The closer two are, the closer their meanings."""
         ...

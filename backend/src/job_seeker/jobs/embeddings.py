@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from job_seeker.agent.interface import Agent, AgentError, AgentNotConfigured
+from job_seeker.agent.interface import Agent, AgentNotConfigured
 from job_seeker.db import Database
 from job_seeker.html_text import html_to_text
 from job_seeker.jobs import queries
@@ -40,7 +40,8 @@ class JobEmbedder:
                 self._failures = 0
         except SpendCapReached, AgentNotConfigured:
             return  # free to try again
-        except AgentError:
+        except Exception as exc:
+            logger.warning("embeddings wait: %s", type(exc).__name__)
             wait = min(FIRST_WAIT * 2 ** min(self._failures, 10), LAST_WAIT)
             self._failures += 1
             self._not_before = self._clock() + wait

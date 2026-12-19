@@ -17,7 +17,7 @@ def tools(context: SkillContext) -> Tools:
                 update={name: getattr(criteria, name) for name in criteria.model_fields_set}
             )
         draft.profile = draft.profile.model_copy(update=given)
-        draft.changed = True
+        draft.changed |= given.keys()
         return "The form is filled in. The owner has to review it and save."
 
     return [change_profile]

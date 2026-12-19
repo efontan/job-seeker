@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from job_seeker.agent.interface import AnswerFinished
 from job_seeker.config import TelegramConfig
-from job_seeker.conversations import Channel, Conversations, failure_message
+from job_seeker.conversations import AnswerFailed, Channel, Conversations
 from job_seeker.db import make_storable
 from job_seeker.telegram import TelegramClient, TelegramRejected, TelegramUnavailable
 
@@ -96,12 +96,12 @@ class AskTopic:
             return
         answer = ""
         async with self._typing():
-            try:
-                async for event in self._conversations.ask(Channel.TELEGRAM, question):
-                    if isinstance(event, AnswerFinished):
-                        answer = event.answer
-            except Exception as exc:
-                answer = f"⚠️ {failure_message(exc)}"
+            async for event in self._conversations.ask(Channel.TELEGRAM, question):
+                match event:
+                    case AnswerFinished(text):
+                        answer = text
+                    case AnswerFailed(reason):
+                        answer = f"⚠️ {reason}"
         for part in _parts(answer):
             await self._send(part)
 
