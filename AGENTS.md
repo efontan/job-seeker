@@ -15,6 +15,7 @@ Personal job aggregator: collects software engineering Jobs, triages and evaluat
 - Database: plain SQL run with SQLAlchemy `text()` through `job_seeker.db`; no ORM models, sessions or query builder ([ADR 0006](docs/adr/0006-plain-sql-instead-of-an-orm.md)). Pass values as parameters, never inside the SQL text, and prefer one query over a query per row.
 - Migrations: SQL in `op.execute`. After adding one, run `scripts/dump_schema.sh` in `backend/` to update [schema.sql](backend/schema.sql), and never edit that file by hand.
 - Tests cover important components and their edge cases, with integration tests against a real Postgres. Leave trivial code untested. Stub every external call: LLM and decision models through the Agent interface, Telegram, and Sources through recorded fixtures.
+- When grilling, ask via AskUserQuestion.
 
 ## Running locally
 
