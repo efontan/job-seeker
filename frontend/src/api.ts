@@ -17,6 +17,40 @@ export type Listing = {
   gone_at: string | null;
 };
 
+export const ELIGIBILITIES = ["eligible", "pending", "ineligible", "triage_rejected"] as const;
+export type Eligibility = (typeof ELIGIBILITIES)[number];
+
+export type JobFacts = {
+  seniority: string | null;
+  stack: string[];
+  employment_type: string | null;
+  remote_policy: string | null;
+  allowed_locations: string[];
+  timezone_requirements: string;
+  salary_min: number | null;
+  salary_max: number | null;
+  salary_currency: string | null;
+  salary_period: string | null;
+  company_origin: string | null;
+  work_life_balance: string[];
+};
+
+export type Evaluation = {
+  match_score: number;
+  origin_unknown: boolean;
+  outdated: boolean;
+  rationale: string;
+  facts: JobFacts;
+};
+
+export type Triage = {
+  outcome: "rejected" | "borderline" | "passed";
+  profession: number;
+  eligibility: number;
+  company_origin: number;
+  match: number;
+};
+
 export type Job = {
   id: number;
   title: string;
@@ -27,10 +61,16 @@ export type Job = {
   closed_at: string | null;
   is_manual: boolean;
   application_status: ApplicationStatus | null;
+  eligibility: Eligibility;
+  evaluation: Evaluation | null;
   listings: Listing[];
 };
 
-export type JobDetail = Job & { description: string };
+export type JobDetail = Job & {
+  description: string;
+  triage: Triage | null;
+  assessment_error: string | null;
+};
 
 export type SourceStats = {
   fetched: number;
@@ -43,6 +83,7 @@ export type SourceStats = {
 
 export type Source = {
   id: number;
+  kind: string; // "manual" holds the Listings of Jobs added by hand
   name: string;
   enabled: boolean;
   open_jobs: number;
@@ -66,7 +107,19 @@ export type AppSettings = {
   daily_spend_cap_usd: number;
   agent_model: string;
   agent_configured: boolean;
+  triage_model: string;
+} & TriageThresholds;
+
+// Probabilities from 0 to 1.
+export type TriageThresholds = {
+  triage_min_profession: number;
+  triage_min_eligibility: number;
+  triage_min_company_origin: number;
+  triage_min_match: number;
+  triage_pass: number;
 };
+
+export type Assessments = { pending: number; outdated: number };
 
 export type Profile = {
   summary: string;
@@ -113,15 +166,17 @@ export const api = {
       job_ids: jobIds,
       application_status: status,
     }),
+  addManualJob: (job: { url?: string; text?: string }) =>
+    request<{ id: number; created: boolean }>("/api/jobs/manual", "POST", job),
+  assessments: () => request<Assessments>("/api/assessments"),
+  reEvaluate: () => request<{ queued: number }>("/api/assessments/re-evaluate", "POST"),
   sources: () => request<Source[]>("/api/sources"),
   setSourceEnabled: (id: number, enabled: boolean) =>
     request<Source>(`/api/sources/${id}`, "PATCH", { enabled }),
   runs: () => request<CollectionRun[]>("/api/collection-runs"),
   triggerRun: () => request<CollectionRun>("/api/collection-runs", "POST"),
   settings: () => request<AppSettings>("/api/settings"),
-  saveSettings: (
-    settings: Pick<AppSettings, "collection_time" | "daily_spend_cap_usd" | "agent_model">,
-  ) => request<AppSettings>("/api/settings", "PATCH", settings),
+  saveSettings: (settings: Omit<AppSettings, "collection_timezone" | "agent_configured">) => request<AppSettings>("/api/settings", "PATCH", settings),
   spending: () => request<Spending>("/api/spending"),
   profile: () => request<ProfileVersion>("/api/profile"),
   profileVersions: () => request<ProfileVersion[]>("/api/profile/versions"),

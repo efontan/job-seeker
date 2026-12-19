@@ -1,8 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { APPLICATION_STATUSES, api, type ApplicationStatus, type Job } from "../api";
-import { ErrorMessage, StatusSelect, useApplicationStatusChange } from "../components";
+import { AddJobDialog } from "../AddJobDialog";
+import { APPLICATION_STATUSES, ELIGIBILITIES, api, type ApplicationStatus, type Job } from "../api";
+import {
+  AssessmentBadges,
+  ELIGIBILITY_LABELS,
+  ErrorMessage,
+  MatchScore,
+  StatusSelect,
+  useApplicationStatusChange,
+  useAssessments,
+} from "../components";
 import { capitalize, formatDate } from "../format";
 
 const PAGE_SIZE = 50;
@@ -10,7 +19,10 @@ const PAGE_SIZE = 50;
 /** The page URL holds the filters; this turns them into the API's query string. */
 function toApiQuery(params: URLSearchParams): string {
   const query = new URLSearchParams();
-  for (const name of ["q", "source_id", "closed", "posted_within_days", "found_within_days", "sort"]) {
+  for (const name of [
+    "q", "source_id", "min_match_score", "outdated", "closed", "posted_within_days",
+    "found_within_days", "sort",
+  ]) {
     const value = params.get(name);
     if (value) query.set(name, value);
   }
@@ -22,6 +34,14 @@ function toApiQuery(params: URLSearchParams): string {
     }
   } else if (status !== "any") {
     query.set("application_status", status);
+  }
+  const eligibility = params.get("eligibility");
+  if (!eligibility) {
+    // Default view: what the owner can take, as far as is known.
+    query.append("eligibility", "eligible");
+    query.append("eligibility", "pending");
+  } else if (eligibility !== "any") {
+    query.set("eligibility", eligibility);
   }
   query.set("limit", String(PAGE_SIZE));
   query.set("offset", String((pageOf(params) - 1) * PAGE_SIZE));
@@ -39,6 +59,14 @@ export function JobsPage() {
     queryFn: () => api.jobs(query),
     placeholderData: keepPreviousData,
   });
+  const assessments = useAssessments();
+  const pending = assessments.data?.pending ?? 0;
+  const queryClient = useQueryClient();
+  // As the worker assesses Jobs, show the results.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+  }, [pending, queryClient]);
+  const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   // A selection only ever covers Jobs on screen.
   useEffect(() => setSelected(new Set()), [query]);
@@ -76,8 +104,17 @@ export function JobsPage() {
     <>
       <div className="heading">
         <h1>Jobs</h1>
-        {jobs.data && <p className="muted">{total.toLocaleString("en")} found</p>}
+        {jobs.data && (
+          <p className="muted">
+            {total.toLocaleString("en")} found
+            {pending > 0 && `, ${pending.toLocaleString("en")} waiting for Evaluation`}
+          </p>
+        )}
+        <button className="add" onClick={() => setAdding(true)}>
+          Add Job
+        </button>
       </div>
+      {adding && <AddJobDialog close={() => setAdding(false)} />}
       <Filters params={params} setParam={setParam} clear={() => setParams({})} />
       <ErrorMessage error={jobs.error} />
       {jobs.isPending && <p className="muted">Loading Jobs…</p>}
@@ -98,6 +135,7 @@ export function JobsPage() {
                   }
                 />
               </th>
+              <th>Match</th>
               <th>Job</th>
               <th>Company</th>
               <th>Location</th>
@@ -149,11 +187,15 @@ function JobRow(props: { job: Job; selected: boolean; toggle: () => void; search
           onChange={props.toggle}
         />
       </td>
+      <td className="match" data-label="Match Score">
+        <MatchScore job={job} />
+      </td>
       <td className="title">
         <Link to={`/jobs/${job.id}`} state={{ search: props.search }}>
           {job.title}
         </Link>
         {job.closed_at && <span className="badge">Closed</span>}
+        <AssessmentBadges job={job} />
       </td>
       <td className="company">{job.company.name}</td>
       <td>{job.location}</td>
@@ -205,6 +247,19 @@ function Filters(props: {
             ["none", "No status"],
             ...APPLICATION_STATUSES.map((status) => [status, capitalize(status)]),
           ])}
+          {select("eligibility", "Eligibility", [
+            ["", "Eligible or not evaluated"],
+            ["any", "Any"],
+            ...ELIGIBILITIES.map((value) => [value, ELIGIBILITY_LABELS[value]]),
+          ])}
+          {select("min_match_score", "Match Score", [
+            ["", "Any"],
+            ...[90, 80, 70, 60, 50].map((score) => [String(score), `${score} or more`]),
+          ])}
+          {select("outdated", "Evaluation", [
+            ["", "Any"],
+            ["true", "Possibly outdated"],
+          ])}
           {select("source_id", "Source", [
             ["", "All Sources"],
             ...(sources.data ?? []).map((source) => [String(source.id), source.name]),
@@ -218,6 +273,7 @@ function Filters(props: {
           {select("found_within_days", "Found", days)}
           {select("sort", "Sort by", [
             ["", "Newest found"],
+            ["match", "Best match"],
             ["posted", "Newest posted"],
             ["company", "Company"],
             ["title", "Title"],

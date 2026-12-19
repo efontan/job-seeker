@@ -1,0 +1,327 @@
+import asyncio
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from job_seeker.agent import AgentError, AgentNotConfigured
+from job_seeker.assessment.models import Evaluation, JobContent, JobFacts, TriageProbabilities
+from job_seeker.assessment.service import AssessmentService, queue_outdated, retry_now
+from job_seeker.db import Database, execute, fetch_all, fetch_one
+from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher
+from job_seeker.profile import Profile, save_profile
+from job_seeker.spending import SpendCapReached, Spending
+
+pytestmark = pytest.mark.integration
+
+PASS = TriageProbabilities(profession=0.99, eligibility=0.9, company_origin=0.8, match=0.7)
+BORDERLINE = PASS.model_copy(update={"eligibility": 0.4})
+REJECT = PASS.model_copy(update={"eligibility": 0.05})
+
+
+def evaluation(**changes: Any) -> Evaluation:
+    values = {
+        "facts": JobFacts(seniority="senior", stack=["Python"], company_origin="Canada"),
+        "location_eligible": True,
+        "company_origin_accepted": True,
+        "match_score": 82,
+        "rationale": "Strong Python match.",
+    }
+    return Evaluation.model_validate({**values, **changes})
+
+
+@dataclass
+class StubAgent:
+    """Answers by Job title; an exception as the answer is raised."""
+
+    triages: dict[str, Any] = field(default_factory=dict)
+    evaluations: dict[str, Any] = field(default_factory=dict)
+    calls: list[tuple[str, str]] = field(default_factory=list)
+
+    async def triage(self, job: JobContent, profile: Profile) -> tuple[TriageProbabilities, str]:
+        return self._answer("triage", self.triages, job, PASS), "test/triage"
+
+    async def evaluate(self, job: JobContent, profile: Profile) -> tuple[Evaluation, str]:
+        return self._answer("evaluate", self.evaluations, job, evaluation()), "test/evaluation"
+
+    def _answer(self, step: str, answers: dict[str, Any], job: JobContent, default: Any) -> Any:
+        self.calls.append((step, job.title))
+        answer = answers.get(job.title, default)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class Pipeline:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.agent = StubAgent()
+        self.now = datetime.now(UTC)
+        self.service = AssessmentService(
+            db,
+            self.agent,
+            OutboxPublisher(),
+            OutboxConsumer(db, "triage", JobCollected),
+            lambda: self.now,
+        )
+
+    async def collect(self, title: str, **columns: Any) -> int:
+        async with self.db.begin() as conn:
+            job = await fetch_one(
+                conn,
+                """
+                WITH company AS (
+                    INSERT INTO companies (name, normalized_name) VALUES ('Acme', 'acme')
+                    ON CONFLICT (normalized_name) DO UPDATE SET name = 'Acme' RETURNING id
+                )
+                INSERT INTO jobs (identity_hash, company_id, title, location, description,
+                                  first_seen_at, last_seen_at, closed_at, application_status)
+                SELECT :title, id, :title, 'Remote (LATAM)', '<p>Python</p>', now(), now(),
+                       :closed_at, :application_status
+                FROM company RETURNING id
+                """,
+                {"title": title, "closed_at": None, "application_status": None, **columns},
+            )
+            await OutboxPublisher().publish(conn, JobCollected(job["id"]))
+        return job["id"]
+
+    async def save_profile(self, **fields: Any) -> int:
+        async with self.db.begin() as conn:
+            return (await save_profile(conn, Profile(**fields)))["id"]
+
+    async def rows(self, sql: str) -> list[dict[str, Any]]:
+        async with self.db.begin() as conn:
+            return await fetch_all(conn, sql)
+
+    async def evaluated(self) -> list[int]:
+        rows = await self.rows("SELECT job_id FROM evaluations ORDER BY job_id")
+        return [row["job_id"] for row in rows]
+
+    async def reevaluate(self) -> int:
+        async with self.db.begin() as conn:
+            return await queue_outdated(conn)
+
+    async def execute(self, sql: str) -> None:
+        async with self.db.begin() as conn:
+            await execute(conn, sql)
+
+
+@pytest.fixture
+async def pipeline(db) -> Pipeline:
+    pipeline = Pipeline(db)
+    await pipeline.save_profile(target_roles=["Backend"])
+    return pipeline
+
+
+async def test_triage_rejects_or_hands_jobs_to_evaluation(pipeline) -> None:
+    passed = await pipeline.collect("Passes")
+    borderline = await pipeline.collect("Borderline")
+    await pipeline.collect("Rejected")
+    pipeline.agent.triages = {"Borderline": BORDERLINE, "Rejected": REJECT}
+
+    await pipeline.service.run_pending()
+
+    outcomes = await pipeline.rows("SELECT outcome FROM triage_outcomes ORDER BY job_id")
+    assert [row["outcome"] for row in outcomes] == ["passed", "borderline", "rejected"]
+    assert await pipeline.evaluated() == [passed, borderline]
+    assert await pipeline.rows("SELECT * FROM pending_assessments") == []
+    # Nothing new: nothing is spent again.
+    calls = len(pipeline.agent.calls)
+    await pipeline.service.run_pending()
+    assert len(pipeline.agent.calls) == calls
+
+
+async def test_evaluation_stores_structured_output_and_emits_job_evaluated(pipeline) -> None:
+    job_id = await pipeline.collect("Backend Engineer")
+    await pipeline.service.run_pending()
+
+    [row] = await pipeline.rows("SELECT * FROM evaluations")
+    [version] = await pipeline.rows("SELECT id FROM profile_versions")
+    assert (row["eligible"], row["origin_unknown"], row["match_score"]) == (True, False, 82)
+    assert row["facts"]["stack"] == ["Python"]
+    assert row["rationale"] == "Strong Python match."
+    assert row["profile_version_id"] == version["id"]
+    assert row["model"] == "test/evaluation"
+    events = await pipeline.rows("SELECT payload FROM events WHERE type = 'JobEvaluated'")
+    assert [event["payload"] for event in events] == [{"job_id": job_id}]
+
+
+@pytest.mark.parametrize(
+    ("location_eligible", "origin", "accepted", "eligible", "unknown"),
+    [
+        (True, "Canada", True, True, False),
+        (True, None, None, True, True),  # unknown origin: Eligible, with a flag
+        (True, None, False, True, True),  # a verdict on an unknown origin is a guess
+        (True, "Germany", False, False, False),
+        (False, None, None, False, True),
+    ],
+)
+def test_eligibility(location_eligible, origin, accepted, eligible, unknown) -> None:
+    result = evaluation(
+        facts={"company_origin": origin},
+        location_eligible=location_eligible,
+        company_origin_accepted=accepted,
+    )
+    assert (result.eligible, result.origin_unknown) == (eligible, unknown)
+
+
+async def test_without_a_profile_jobs_wait(db) -> None:
+    pipeline = Pipeline(db)
+    job_id = await pipeline.collect("Backend Engineer")
+    await pipeline.service.run_pending()
+    assert pipeline.agent.calls == []
+
+    await pipeline.save_profile(target_roles=["Backend"])
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == [job_id]
+
+
+@pytest.mark.parametrize(
+    "pause",
+    [
+        SpendCapReached(Spending(1, 1, datetime.now(UTC)), 1),
+        AgentNotConfigured("no key"),
+    ],
+)
+async def test_jobs_wait_while_model_work_is_paused(pipeline, pause) -> None:
+    ids = [await pipeline.collect(f"Job {n}") for n in range(10)]
+    pipeline.agent.evaluations = {f"Job {n}": pause for n in range(10)}
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == []
+    # It stops at the first refusals instead of trying every Job.
+    assert sum(step == "evaluate" for step, _ in pipeline.agent.calls) < 10
+
+    pipeline.agent.evaluations = {}
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == ids
+
+
+async def test_a_failing_job_is_retried_later_without_holding_up_the_rest(pipeline) -> None:
+    failing = await pipeline.collect("Failing")
+    ids = [await pipeline.collect(f"Job {n}") for n in range(6)]
+    pipeline.agent.evaluations = {"Failing": AgentError("The model failed")}
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == ids
+    [pending] = await pipeline.rows("SELECT * FROM pending_assessments")
+    assert (pending["job_id"], pending["error"]) == (failing, "The model failed")
+
+    pipeline.agent.evaluations = {}
+    await pipeline.service.run_pending()
+    assert failing not in await pipeline.evaluated()  # too soon
+    pipeline.now += timedelta(minutes=2)
+    await pipeline.service.run_pending()
+    assert failing in await pipeline.evaluated()
+
+
+async def test_closed_and_dismissed_jobs_are_not_assessed(pipeline) -> None:
+    await pipeline.collect("Closed", closed_at=datetime.now(UTC))
+    await pipeline.collect("Dismissed", application_status="dismissed")
+    await pipeline.service.run_pending()
+    assert pipeline.agent.calls == []
+
+
+async def test_re_evaluate_covers_what_an_older_profile_decided(pipeline) -> None:
+    evaluated = await pipeline.collect("Evaluated")
+    rejected = await pipeline.collect("Rejected by Triage")
+    await pipeline.collect("Turned down")
+    pipeline.agent.triages = {"Rejected by Triage": REJECT}
+    await pipeline.service.run_pending()
+    await pipeline.execute(
+        "UPDATE jobs SET application_status='rejected' WHERE title='Turned down'"
+    )
+    assert await pipeline.reevaluate() == 0  # nothing is outdated
+
+    version = await pipeline.save_profile(target_roles=["Platform"])
+    pipeline.agent.calls.clear()
+    pipeline.agent.triages = {}
+    await pipeline.service.run_pending()
+    assert pipeline.agent.calls == []  # only the owner asks for it
+
+    assert await pipeline.reevaluate() == 2
+    await pipeline.service.run_pending()
+    assert sorted(pipeline.agent.calls) == [
+        ("evaluate", "Evaluated"),
+        ("evaluate", "Rejected by Triage"),
+        ("triage", "Rejected by Triage"),
+    ]
+    rows = await pipeline.rows("SELECT job_id, profile_version_id FROM evaluations")
+    current = {row["job_id"] for row in rows if row["profile_version_id"] == version}
+    assert current == {evaluated, rejected}
+
+
+async def test_a_re_evaluation_asked_for_meanwhile_is_not_lost(pipeline) -> None:
+    job_id = await pipeline.collect("Backend Engineer")
+    await pipeline.service.run_pending()
+    await pipeline.save_profile(target_roles=["Platform"])
+    await pipeline.reevaluate()
+    evaluate = pipeline.agent.evaluate
+
+    async def evaluate_while_the_owner_edits(job, profile):
+        pipeline.agent.evaluate = evaluate
+        latest = await pipeline.save_profile(target_roles=["Data"])
+        await pipeline.reevaluate()
+        seen.append(latest)
+        return await evaluate(job, profile)
+
+    seen: list[int] = []
+    pipeline.agent.evaluate = evaluate_while_the_owner_edits
+    await pipeline.service.run_pending()
+
+    [row] = await pipeline.rows("SELECT job_id, profile_version_id FROM evaluations")
+    assert row == {"job_id": job_id, "profile_version_id": seen[0]}
+
+
+async def test_lower_thresholds_send_rejected_jobs_to_evaluation(pipeline) -> None:
+    job_id = await pipeline.collect("Rejected")
+    pipeline.agent.triages = {"Rejected": REJECT}
+    await pipeline.service.run_pending()
+    await pipeline.execute("UPDATE settings SET triage_min_eligibility = 0.01")
+    await pipeline.service.run_pending()
+
+    assert await pipeline.evaluated() == [job_id]
+    assert pipeline.agent.calls == [("triage", "Rejected"), ("evaluate", "Rejected")]
+
+
+async def test_a_consumer_never_skips_an_event_committed_late(pipeline) -> None:
+    """Two producers at once: the one that published first must not commit last."""
+    first = await pipeline.collect("First")
+    await pipeline.service.run_pending()
+    async with pipeline.db.begin() as slow:
+        await OutboxPublisher().publish(slow, JobCollected(first))
+        other = asyncio.create_task(pipeline.collect("Second"))
+        await asyncio.sleep(0.2)
+        assert not other.done()
+    await other
+    types = await pipeline.rows("SELECT id FROM events WHERE type = 'JobCollected' ORDER BY id")
+    assert len(types) == 3
+    await pipeline.service.run_pending()
+    assert await other in await pipeline.evaluated()
+
+
+async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) -> None:
+    for n in range(12):
+        await pipeline.collect(f"Job {n}")
+    triage = pipeline.agent.triage
+
+    async def triage_while_the_owner_adds_a_job(job, profile):
+        pipeline.agent.triage = triage
+        job_id = await pipeline.collect("Manual")
+        await pipeline.execute(f"UPDATE jobs SET is_manual = true WHERE id = {job_id}")
+        return await triage(job, profile)
+
+    pipeline.agent.triage = triage_while_the_owner_adds_a_job
+    await pipeline.service.run_pending()
+    titles = [title for step, title in pipeline.agent.calls if step == "evaluate"]
+    assert titles.index("Manual") < 5
+
+
+async def test_retry_now_ends_every_wait(pipeline) -> None:
+    job_id = await pipeline.collect("Failing")
+    pipeline.agent.triages = {"Failing": AgentError("No such model")}
+    await pipeline.service.run_pending()
+    pipeline.agent.triages = {}
+    async with pipeline.db.begin() as conn:
+        await retry_now(conn)
+    await pipeline.service.run_pending()
+    assert await pipeline.evaluated() == [job_id]

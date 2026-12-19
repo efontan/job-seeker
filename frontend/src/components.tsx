@@ -1,9 +1,83 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { APPLICATION_STATUSES, api, type ApplicationStatus, type Job } from "./api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, type ReactNode } from "react";
+import { APPLICATION_STATUSES, api, type ApplicationStatus, type Eligibility, type Job } from "./api";
 import { capitalize } from "./format";
 
 export function ErrorMessage({ error }: { error: Error | null }) {
   return error && <p role="alert" className="error">{error.message}</p>;
+}
+
+/** A modal dialog. Mounted only while open. */
+export function Modal(props: { titleId: string; close: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby={props.titleId}
+      onClose={props.close}
+      // The form fills the dialog, so a press on the dialog itself is on the backdrop.
+      onMouseDown={(event) => event.target === event.currentTarget && props.close()}
+    >
+      {props.children}
+    </dialog>
+  );
+}
+
+export const ELIGIBILITY_LABELS: Record<Eligibility, string> = {
+  eligible: "Eligible",
+  pending: "Not evaluated yet",
+  ineligible: "Ineligible",
+  triage_rejected: "Rejected by Triage",
+};
+
+/** Counts of Jobs to assess, kept fresh while the worker goes through them. */
+export function useAssessments() {
+  return useQuery({
+    queryKey: ["assessments"],
+    queryFn: api.assessments,
+    refetchInterval: (query) => (query.state.data?.pending ? 10_000 : 30_000),
+  });
+}
+
+/** The Match Score, or why there is none. */
+export function MatchScore({ job }: { job: Job }) {
+  if (!job.evaluation) {
+    return (
+      <span className="muted">
+        {job.eligibility === "triage_rejected" ? "Rejected" : "Pending"}
+      </span>
+    );
+  }
+  const score = job.evaluation.match_score;
+  const level = score >= 70 ? "high" : score >= 50 ? "medium" : "low";
+  return (
+    <span className="score" data-level={level} title={job.evaluation.rationale}>
+      {score}
+    </span>
+  );
+}
+
+/** What the owner should know about a Job's Evaluation at a glance. */
+export function AssessmentBadges({ job }: { job: Job }) {
+  return (
+    <>
+      {job.eligibility === "ineligible" && <span className="badge">Ineligible</span>}
+      {job.eligibility === "eligible" && job.evaluation?.origin_unknown && (
+        <span className="badge">Origin unknown</span>
+      )}
+      {job.evaluation?.facts.employment_type === "contractor" && (
+        <span className="badge">Contractor</span>
+      )}
+      {job.evaluation?.outdated && (
+        <span className="badge" title="Evaluated against an older Profile Version">
+          Possibly outdated
+        </span>
+      )}
+    </>
+  );
 }
 
 export function useApplicationStatusChange() {

@@ -45,6 +45,24 @@ CREATE SEQUENCE public.companies_id_seq
 
 ALTER SEQUENCE public.companies_id_seq OWNED BY public.companies.id;
 
+CREATE TABLE public.evaluations (
+    job_id integer NOT NULL,
+    profile_version_id integer NOT NULL,
+    model character varying(200) NOT NULL,
+    eligible boolean NOT NULL,
+    origin_unknown boolean NOT NULL,
+    match_score smallint NOT NULL,
+    rationale text NOT NULL,
+    facts jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT evaluations_match_score_check CHECK (((match_score >= 0) AND (match_score <= 100)))
+);
+
+CREATE TABLE public.event_consumers (
+    name character varying(100) NOT NULL,
+    "position" bigint DEFAULT 0 NOT NULL
+);
+
 CREATE TABLE public.events (
     id bigint NOT NULL,
     type character varying(100) NOT NULL,
@@ -128,6 +146,16 @@ CREATE SEQUENCE public.model_calls_id_seq
 
 ALTER SEQUENCE public.model_calls_id_seq OWNED BY public.model_calls.id;
 
+CREATE TABLE public.pending_assessments (
+    job_id integer NOT NULL,
+    step character varying(20) NOT NULL,
+    requested_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    not_before timestamp with time zone DEFAULT '1970-01-01 00:00:00+00'::timestamp with time zone NOT NULL,
+    error text,
+    CONSTRAINT ck_pending_assessments_step CHECK (((step)::text = ANY ((ARRAY['triage'::character varying, 'evaluation'::character varying])::text[])))
+);
+
 CREATE TABLE public.profile_versions (
     id integer NOT NULL,
     data jsonb NOT NULL,
@@ -149,6 +177,12 @@ CREATE TABLE public.settings (
     collection_time time without time zone NOT NULL,
     daily_spend_cap_usd numeric(8,2) DEFAULT 1.00 NOT NULL,
     agent_model character varying(200) DEFAULT 'deepseek/deepseek-v4.1-flash'::character varying NOT NULL,
+    triage_model character varying(200) DEFAULT 'typesafe/jev-1.16'::character varying NOT NULL,
+    triage_min_profession real DEFAULT 0.05 NOT NULL,
+    triage_min_eligibility real DEFAULT 0.2 NOT NULL,
+    triage_min_company_origin real DEFAULT 0.1 NOT NULL,
+    triage_min_match real DEFAULT 0.05 NOT NULL,
+    triage_pass real DEFAULT 0.6 NOT NULL,
     CONSTRAINT ck_settings_single_row CHECK ((id = 1))
 );
 
@@ -170,6 +204,34 @@ CREATE SEQUENCE public.sources_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.sources_id_seq OWNED BY public.sources.id;
+
+CREATE TABLE public.triages (
+    job_id integer NOT NULL,
+    profile_version_id integer NOT NULL,
+    model character varying(200) NOT NULL,
+    profession real NOT NULL,
+    eligibility real NOT NULL,
+    company_origin real NOT NULL,
+    match real NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE VIEW public.triage_outcomes AS
+ SELECT t.job_id,
+    t.profile_version_id,
+    t.model,
+    t.profession,
+    t.eligibility,
+    t.company_origin,
+    t.match,
+    t.created_at,
+        CASE
+            WHEN ((t.profession < s.triage_min_profession) OR (t.eligibility < s.triage_min_eligibility) OR (t.company_origin < s.triage_min_company_origin) OR (t.match < s.triage_min_match)) THEN 'rejected'::text
+            WHEN (LEAST(t.profession, t.eligibility, t.company_origin, t.match) < s.triage_pass) THEN 'borderline'::text
+            ELSE 'passed'::text
+        END AS outcome
+   FROM (public.triages t
+     CROSS JOIN public.settings s);
 
 ALTER TABLE ONLY public.collection_runs ALTER COLUMN id SET DEFAULT nextval('public.collection_runs_id_seq'::regclass);
 
@@ -199,6 +261,12 @@ ALTER TABLE ONLY public.companies
 ALTER TABLE ONLY public.companies
     ADD CONSTRAINT companies_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.evaluations
+    ADD CONSTRAINT evaluations_pkey PRIMARY KEY (job_id);
+
+ALTER TABLE ONLY public.event_consumers
+    ADD CONSTRAINT event_consumers_pkey PRIMARY KEY (name);
+
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_pkey PRIMARY KEY (id);
 
@@ -217,6 +285,9 @@ ALTER TABLE ONLY public.listings
 ALTER TABLE ONLY public.model_calls
     ADD CONSTRAINT model_calls_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.pending_assessments
+    ADD CONSTRAINT pending_assessments_pkey PRIMARY KEY (job_id);
+
 ALTER TABLE ONLY public.profile_versions
     ADD CONSTRAINT profile_versions_pkey PRIMARY KEY (id);
 
@@ -229,9 +300,18 @@ ALTER TABLE ONLY public.sources
 ALTER TABLE ONLY public.sources
     ADD CONSTRAINT sources_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.triages
+    ADD CONSTRAINT triages_pkey PRIMARY KEY (job_id);
+
 CREATE INDEX ix_listings_job_id ON public.listings USING btree (job_id);
 
 CREATE INDEX ix_model_calls_created_at ON public.model_calls USING btree (created_at);
+
+ALTER TABLE ONLY public.evaluations
+    ADD CONSTRAINT evaluations_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.evaluations
+    ADD CONSTRAINT evaluations_profile_version_id_fkey FOREIGN KEY (profile_version_id) REFERENCES public.profile_versions(id);
 
 ALTER TABLE ONLY public.jobs
     ADD CONSTRAINT jobs_company_id_fkey FOREIGN KEY (company_id) REFERENCES public.companies(id);
@@ -241,4 +321,13 @@ ALTER TABLE ONLY public.listings
 
 ALTER TABLE ONLY public.listings
     ADD CONSTRAINT listings_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.sources(id);
+
+ALTER TABLE ONLY public.pending_assessments
+    ADD CONSTRAINT pending_assessments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.triages
+    ADD CONSTRAINT triages_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.triages
+    ADD CONSTRAINT triages_profile_version_id_fkey FOREIGN KEY (profile_version_id) REFERENCES public.profile_versions(id);
 

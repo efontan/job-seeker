@@ -15,4 +15,7 @@ export const formatUsd = (amount: number) =>
     currency: "USD",
     maximumFractionDigits: amount > 0 && amount < 0.1 ? 4 : 2,
   });
+export const formatPercent = (probability: number) => `${Math.round(probability * 100)}%`;
+/** "semi_senior" as "Semi senior". */
+export const formatLabel = (value: string) => capitalize(value.replaceAll("_", " "));
 export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

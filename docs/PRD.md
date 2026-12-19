@@ -53,9 +53,9 @@ A single owner: a software engineer based in Argentina, looking for remote roles
 
 ### 4.4 Triage and Evaluation
 
-- **Triage:** every new Job is assessed by a System One (decision) model, which returns probabilities for: engineering role, Eligibility, Company origin in US/Canada/LATAM, and likely match. Jobs below the configured thresholds are stored with their probabilities and hidden; borderline Jobs proceed to Evaluation.
+- **Triage:** every new Job is assessed by a System One (decision) model, which returns probabilities for: same profession as the Profile, Eligibility, Company origin in US/Canada/LATAM, and likely match. Jobs below the configured thresholds are stored with their probabilities and hidden; borderline Jobs proceed to Evaluation.
 - **Evaluation:** one LLM call per Job that passed Triage, returning structured output:
-  - extracted facts: seniority, stack, employment type (employee/contractor), remote policy, allowed countries/regions, timezone requirements, salary range and currency, Company origin, work-intensity signals in the description;
+  - extracted facts: seniority, stack, employment type (employee/contractor), remote policy, allowed countries/regions, timezone requirements, salary range and currency, Company origin, what the description says about work-life balance;
   - an Eligibility verdict (Eligible / Ineligible / Eligible with origin unknown);
   - a Match Score (0–100) and a 2–3 sentence rationale;
   - the Profile Version it was made against.

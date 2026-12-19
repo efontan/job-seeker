@@ -13,9 +13,10 @@ from psycopg.types.json import Jsonb
 
 from job_seeker.collection.engineering_filter import is_engineering_title
 from job_seeker.collection.validation import problem_with
-from job_seeker.db import Connection, Database, execute, execute_many, fetch_all, fetch_one
-from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed, JobCollected
-from job_seeker.identity import job_identity, normalize_company
+from job_seeker.db import Connection, Database, execute, execute_many, fetch_all
+from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed
+from job_seeker.identity import job_identity
+from job_seeker.jobs import MANUAL_SOURCE_KIND, insert_job, lock_new_jobs
 from job_seeker.sources import FetchedJob, SourceAdapter
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,12 @@ class CollectionService:
         started = self._clock()
         async with self._db.begin() as conn:
             sources = await fetch_all(
-                conn, "SELECT id, kind, name, config FROM sources WHERE enabled ORDER BY id"
+                conn,
+                """
+                SELECT id, kind, name, config FROM sources
+                WHERE enabled AND kind <> :manual ORDER BY id
+                """,
+                {"manual": MANUAL_SOURCE_KIND},
             )
         logger.info("collection run %s: fetching %d sources", run_id, len(sources))
 
@@ -67,6 +73,7 @@ class CollectionService:
         stats = {source["name"]: SourceStats() for source in sources}
 
         async with self._db.begin() as conn:
+            await lock_new_jobs(conn)
             for source, result in zip(sources, fetched, strict=True):
                 source_stats = stats[source["name"]]
                 if isinstance(result, Exception):
@@ -173,9 +180,17 @@ class CollectionService:
                 if item.posted_at is not None and item.posted_at < now - MAX_JOB_AGE:
                     stats.too_old += 1
                     continue
-                job_id = await self._insert_job(conn, identity, item, now)
+                job_id = await insert_job(
+                    conn,
+                    self._publisher,
+                    title=item.title,
+                    company=item.company,
+                    location=item.location,
+                    description=item.description,
+                    posted_at=item.posted_at,
+                    now=now,
+                )
                 job_by_identity[identity] = job_id
-                await self._publisher.publish(conn, JobCollected(job_id))
                 stats.new_jobs += 1
             else:
                 seen_jobs.add(job_id)
@@ -225,48 +240,6 @@ class CollectionService:
                 sound.append(item)
         return sound
 
-    async def _insert_job(
-        self, conn: Connection, identity: str, item: FetchedJob, now: datetime
-    ) -> int:
-        row = await fetch_one(
-            conn,
-            """
-            INSERT INTO jobs (identity_hash, company_id, title, location, description,
-                              posted_at, first_seen_at, last_seen_at)
-            VALUES (:identity, :company_id, :title, :location, :description,
-                    :posted_at, :now, :now)
-            RETURNING id
-            """,
-            {
-                "identity": identity,
-                "company_id": await self._company_id(conn, item.company),
-                "title": item.title,
-                "location": item.location,
-                "description": item.description,
-                "posted_at": item.posted_at,
-                "now": now,
-            },
-        )
-        return row["id"]
-
-    async def _company_id(self, conn: Connection, name: str) -> int:
-        normalized = normalize_company(name)
-        company = await fetch_one(
-            conn,
-            "SELECT id FROM companies WHERE normalized_name = :normalized",
-            {"normalized": normalized},
-        )
-        if company is None:
-            company = await fetch_one(
-                conn,
-                """
-                INSERT INTO companies (name, normalized_name)
-                VALUES (:name, :normalized) RETURNING id
-                """,
-                {"name": name.strip(), "normalized": normalized},
-            )
-        return company["id"]
-
     async def _mark_gone(self, conn: Connection, source_id: int, started: datetime) -> int:
         result = await execute(
             conn,
@@ -284,11 +257,12 @@ class CollectionService:
             """
             UPDATE jobs SET closed_at = :now
             WHERE closed_at IS NULL AND NOT is_manual AND NOT EXISTS (
-                SELECT FROM listings WHERE listings.job_id = jobs.id AND gone_at IS NULL
+                SELECT FROM listings l JOIN sources s ON s.id = l.source_id
+                WHERE l.job_id = jobs.id AND l.gone_at IS NULL AND s.kind <> :manual
             )
             RETURNING id
             """,
-            {"now": now},
+            {"now": now, "manual": MANUAL_SOURCE_KIND},
         )
         for job in vanished:
             await self._publisher.publish(conn, JobClosed(job["id"]))
