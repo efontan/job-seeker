@@ -15,6 +15,7 @@ from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 
 from job_seeker.db import Connection, Database
+from job_seeker.events import EventPublisher, SpendCapHit
 from job_seeker.spending import queries
 
 logger = logging.getLogger(__name__)
@@ -50,10 +51,12 @@ class SpendLedger:
     def __init__(
         self,
         db: Database,
+        publisher: EventPublisher,
         tz: tzinfo,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._db = db
+        self._publisher = publisher
         self._tz = tz
         self._clock = clock
 
@@ -71,14 +74,19 @@ class SpendLedger:
 
     async def reserve(self, *, operation: str, model: str, max_cost_usd: Decimal) -> int:
         """Count a call at the most it can cost, before making it. Returns its id, to settle
-        or release it. Raises SpendCapReached when it does not fit under the cap."""
+        or release it. Raises SpendCapReached when it does not fit under the cap, whatever the
+        call is for, and tells so once a day."""
         async with self._db.begin() as conn:
             spending = await self._today(conn, lock=True)
-            if spending.paused or spending.today_usd + max_cost_usd > spending.cap_usd:
-                raise SpendCapReached(spending, max_cost_usd)
-            return await queries.add_call(
-                conn, operation=operation, model=model, cost_usd=max_cost_usd, now=self._clock()
-            )
+            if not spending.paused and spending.today_usd + max_cost_usd <= spending.cap_usd:
+                return await queries.add_call(
+                    conn, operation=operation, model=model, cost_usd=max_cost_usd, now=self._clock()
+                )
+            if await queries.mark_cap_reached(conn, self._clock().astimezone(self._tz).date()):
+                event = SpendCapHit(f"{spending.cap_usd:.2f}", f"{spending.today_usd:.2f}")
+                await self._publisher.publish(conn, event)
+        # Once what was told is committed.
+        raise SpendCapReached(spending, max_cost_usd)
 
     async def settle(
         self, call_id: int, *, input_tokens: int, output_tokens: int, cost_usd: Decimal | None

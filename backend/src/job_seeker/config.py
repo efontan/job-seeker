@@ -15,6 +15,7 @@ class TelegramConfig:
     chat_id: int
     new_jobs_topic_id: int
     owner_id: int
+    ask_topic_id: int | None = None  # without it the bot only notifies
 
 
 class Settings(BaseSettings):
@@ -35,6 +36,8 @@ class Settings(BaseSettings):
     telegram_chat_id: OptionalId = None
     telegram_new_jobs_topic_id: OptionalId = None
     telegram_owner_id: OptionalId = None
+    # And this one to talk to the Agent there.
+    telegram_ask_topic_id: OptionalId = None
 
     # The owner's timezone: for the daily Collection Run (its time is set in the
     # dashboard) and for when a new day of spending starts.
@@ -52,6 +55,7 @@ class Settings(BaseSettings):
             self.telegram_chat_id,
             self.telegram_new_jobs_topic_id,
             self.telegram_owner_id,
+            self.telegram_ask_topic_id,
         )
 
     @property

@@ -1,6 +1,6 @@
 import json
 import traceback
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock
@@ -21,10 +21,10 @@ from job_seeker.events import (
     OutboxPublisher,
     SpendCapHit,
 )
-from job_seeker.notifications.buttons import ButtonListener
+from job_seeker.notifications.buttons import MatchButtons
 from job_seeker.notifications.service import Notifier
-from job_seeker.spending import SpendCapReached, Spending
-from job_seeker.telegram import TelegramClient, TelegramUnavailable
+from job_seeker.spending import SpendCapReached, SpendLedger
+from job_seeker.telegram import TelegramClient, TelegramUnavailable, UpdateListener
 from job_seeker.worker.__main__ import tick
 from tests.integration.test_assessment import Pipeline, evaluation
 
@@ -340,11 +340,17 @@ async def test_failed_runs_are_told_but_partial_ones_are_not(harness) -> None:
 
 
 async def test_the_spend_cap_is_told_once_a_day_and_again_after_it_changes(harness) -> None:
-    spending = Spending(Decimal("0.98"), Decimal("1.00"), datetime.now(UTC))
-    harness.agent.triages["Job"] = SpendCapReached(spending, Decimal("0.1"))
-    await harness.collect("Job")
-    for _ in range(3):
+    """Whatever the call was for: a Job to assess or a question to the Agent."""
+    ledger = SpendLedger(harness.db, OutboxPublisher(), UTC, lambda: harness.now)
+
+    async def refuse() -> None:
+        with pytest.raises(SpendCapReached):
+            await ledger.reserve(operation="chat", model="a/model", max_cost_usd=Decimal(5))
         await harness.notify()
+
+    await ledger.reserve(operation="chat", model="a/model", max_cost_usd=Decimal("0.98"))
+    for _ in range(3):
+        await refuse()
     [alert] = harness.alerts()
     assert "$1.00" in alert and "$0.98" in alert
 
@@ -364,13 +370,13 @@ async def test_the_spend_cap_is_told_once_a_day_and_again_after_it_changes(harne
             await update_settings(conn, {**kept, "daily_spend_cap_usd": cap})
 
     await save_cap(Decimal("1.00"))  # the same
-    await harness.notify()
+    await refuse()
     assert len(harness.alerts()) == 1
     await save_cap(Decimal("2.00"))
-    await harness.notify()
+    await refuse()
     assert len(harness.alerts()) == 2
     harness.now += timedelta(days=1)
-    await harness.notify()
+    await refuse()
     assert len(harness.alerts()) == 3
 
 
@@ -389,7 +395,11 @@ def press(update_id: int, data: str, user: int = OWNER, chat: int = CHAT) -> dic
 class Buttons(Harness):
     async def press(self, *updates: dict[str, Any]) -> None:
         self.telegram.updates = list(updates)
-        await ButtonListener(self.db, self.telegram.client, CONFIG).poll()
+        await self.listener().poll()
+
+    def listener(self) -> UpdateListener:
+        buttons = MatchButtons(self.db, self.telegram.client, CONFIG)
+        return UpdateListener(self.telegram.client, {"callback_query": buttons.handle})
 
     async def status(self, job_id: int) -> str | None:
         [job] = await self.rows(f"SELECT application_status FROM jobs WHERE id = {job_id}")
@@ -437,7 +447,7 @@ async def test_a_press_is_confirmed_only_once_handled(db) -> None:
     buttons = Buttons(db)
     job_id = await buttons.collect("Backend Engineer")
     buttons.telegram.updates = [press(1, f"save:{job_id}")]
-    listener = ButtonListener(db, buttons.telegram.client, CONFIG)
+    listener = buttons.listener()
     await buttons.execute("ALTER TABLE jobs RENAME TO jobs_away")
     try:
         with pytest.raises(Exception, match="jobs"):
@@ -454,7 +464,7 @@ async def test_a_press_is_not_repeated_when_showing_it_fails(db) -> None:
     buttons = Buttons(db)
     job_id = await buttons.collect("Backend Engineer")
     buttons.telegram.updates = [press(1, f"save:{job_id}")]
-    listener = ButtonListener(db, buttons.telegram.client, CONFIG)
+    listener = buttons.listener()
     buttons.telegram.no_answer_to = {"answerCallbackQuery", "editMessageReplyMarkup"}
     await listener.poll()
     await buttons.execute("UPDATE jobs SET application_status = 'dismissed'")

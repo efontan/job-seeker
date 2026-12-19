@@ -65,8 +65,8 @@ def spend_cap_message(events: Sequence[SpendCapHit]) -> str:
     latest = events[-1]
     return (
         f"⚠️ The daily Spend Cap of ${latest.cap_usd} was reached: ${latest.spent_usd} was spent "
-        "and there was no room for more. Jobs wait to be assessed until the day after, or until "
-        "you raise the cap in Settings."
+        "and the next model call could cost more than what is left. Jobs and questions to the "
+        "Agent may have to wait until the day after, or until you raise the cap in Settings."
     )
 
 

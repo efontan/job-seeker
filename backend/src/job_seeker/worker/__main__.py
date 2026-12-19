@@ -1,5 +1,5 @@
 """Background worker: schedules the daily Collection Run, executes requested runs, has Jobs
-triaged and evaluated, and notifies matches on Telegram."""
+triaged and evaluated, notifies matches on Telegram and answers the owner there."""
 
 import asyncio
 import contextlib
@@ -15,10 +15,12 @@ from job_seeker.agent.openrouter_agent import create_agent
 from job_seeker.app_settings.queries import read_settings
 from job_seeker.assessment.queries import retry_now
 from job_seeker.assessment.service import AssessmentService
+from job_seeker.channels.telegram import AskTopic
 from job_seeker.collection.queries import claim_next_run, last_runs_requested_at
 from job_seeker.collection.runs import fail_interrupted_runs, next_scheduled_run, request_run
 from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
+from job_seeker.conversations import Conversations
 from job_seeker.db import Database, create_database
 from job_seeker.events import (
     CollectionRunFinished,
@@ -29,11 +31,13 @@ from job_seeker.events import (
     SpendCapHit,
     wake_on_events,
 )
-from job_seeker.notifications.buttons import ButtonListener
+from job_seeker.jobs.embeddings import JobEmbedder
+from job_seeker.manual_jobs import PageReader
+from job_seeker.notifications.buttons import MatchButtons
 from job_seeker.notifications.service import Notifier
 from job_seeker.sources import default_adapters
 from job_seeker.spending import SpendLedger
-from job_seeker.telegram import TelegramClient
+from job_seeker.telegram import TelegramClient, UpdateListener
 
 logger = logging.getLogger("job_seeker.worker")
 
@@ -93,7 +97,7 @@ async def run(settings: Settings) -> None:
     async with db.begin() as conn:
         await retry_now(conn)  # the API key may be new
     tz = ZoneInfo(settings.collection_timezone)
-    ledger = SpendLedger(db, tz)
+    ledger = SpendLedger(db, OutboxPublisher(), tz)
     agent = create_agent(db, ledger, settings.openrouter_api_key)
     assessments = AssessmentService(
         db, agent, OutboxPublisher(), OutboxConsumer(db, "triage", JobCollected), tz
@@ -101,14 +105,15 @@ async def run(settings: Settings) -> None:
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         service = CollectionService(db, client, default_adapters(), OutboxPublisher())
-        to_assess, to_notify = asyncio.Event(), asyncio.Event()
+        to_assess, to_notify, to_embed = asyncio.Event(), asyncio.Event(), asyncio.Event()
         poll = settings.worker_poll_seconds
         # Apart, so a long Collection Run, a long queue of Jobs and a slow Telegram don't hold
         # each other up.
         work = [
             _repeat(lambda: tick(settings, db, service), asyncio.Event(), poll),
             _repeat(assessments.run_pending, to_assess, poll),
-            wake_on_events(settings.database_url, to_assess, to_notify),
+            _repeat(JobEmbedder(db, agent).run_pending, to_embed, poll),
+            wake_on_events(settings.database_url, to_assess, to_notify, to_embed),
         ]
         if settings.telegram:
             telegram = TelegramClient(client, settings.telegram.bot_token)
@@ -122,9 +127,17 @@ async def run(settings: Settings) -> None:
                 OutboxConsumer(db, "spend_cap_alerts", SpendCapHit, from_now=True),
             )
             await notifier.retry_now()  # the settings may be new
+            handlers = {"callback_query": MatchButtons(db, telegram, settings.telegram).handle}
+            if settings.telegram.ask_topic_id:
+                conversations = Conversations(db, agent, PageReader(), OutboxPublisher(), tz)
+                ask = AskTopic(telegram, settings.telegram, conversations)
+                handlers["message"] = ask.receive
+                work.append(ask.answer())
+            else:
+                logger.info("the Agent does not listen on Telegram; not set: TELEGRAM_ASK_TOPIC_ID")
             work += [
                 _repeat(notifier.run_pending, to_notify, poll),
-                ButtonListener(db, telegram, settings.telegram).listen(),
+                UpdateListener(telegram, handlers).listen(),
             ]
         else:
             missing = ", ".join(settings.missing_for_telegram)

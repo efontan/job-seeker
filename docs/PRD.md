@@ -146,6 +146,6 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 
 - **Undocumented sources:** Talentwind (Notion internal API) and Workday (internal JSON) can break without notice; Levels.fyi terms for jobs are unverified.
 - **Decision-model quality:** System One models are new; Triage thresholds must be calibrated on real Jobs before trusting rejections.
-- **Embeddings:** confirm an embedding model is available through OpenRouter; otherwise use a small local CPU model.
+- **Embeddings:** OpenRouter serves embedding models; `baai/bge-m3` is the one in use ([ADR 0008](./adr/0008-embeddings-from-openrouter-searched-exactly.md)).
 - **Model ids:** exact ids for the Evaluation model (DeepSeek Flash) and Triage model (e.g. `liquid/d1.3-ultra`, `typesafe/jev-1.16`) to be checked against OpenRouter's live catalog.
 - **Job Identity edge cases:** reworded reposts create new Jobs; location strings vary across Sources and need careful normalization.

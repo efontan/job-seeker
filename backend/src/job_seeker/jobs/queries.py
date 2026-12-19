@@ -6,7 +6,7 @@ from typing import Any
 
 from job_seeker.application_status import ApplicationStatus
 from job_seeker.assessment.queries import SENIORITY, SKIP_REASON, TRACKED, posted_since
-from job_seeker.db import Connection, execute, fetch_all, fetch_one
+from job_seeker.db import Connection, execute, execute_many, fetch_all, fetch_one
 from job_seeker.jobs.filters import JobFilters
 
 # Advisory lock: one transaction at a time looks for known Jobs and stores new ones.
@@ -124,6 +124,9 @@ def _where(filters: JobFilters, now: datetime) -> tuple[str, dict[str, Any]]:
     if filters.min_match_score is not None:
         params["min_match_score"] = filters.min_match_score
         conditions.append("e.match_score >= :min_match_score")
+    if filters.max_match_score is not None:
+        params["max_match_score"] = filters.max_match_score
+        conditions.append("e.match_score <= :max_match_score")
     if filters.outdated:
         conditions.append(EVALUATION_OUTDATED)
     if filters.closed != "all":
@@ -140,10 +143,18 @@ def _where(filters: JobFilters, now: datetime) -> tuple[str, dict[str, Any]]:
 
 
 async def list_jobs(
-    conn: Connection, filters: JobFilters, now: datetime
+    conn: Connection, filters: JobFilters, now: datetime, near: list[float] | None = None
 ) -> tuple[int, list[dict[str, Any]]]:
-    """How many Jobs match the filters, and the page of them that was asked for."""
+    """How many Jobs match the filters, and the page of them that was asked for. With `near`,
+    an embedding, the closest in meaning come first instead of the order in the filters."""
     where, params = _where(filters, now)
+    order = SORTS[filters.sort]
+    if near is not None:
+        params["near"] = str(near)
+        order = """
+            (SELECT m.embedding <=> CAST(:near AS vector) FROM job_embeddings m
+             WHERE m.job_id = j.id) NULLS LAST
+        """
     count = await fetch_one(
         conn,
         f"""
@@ -158,7 +169,7 @@ async def list_jobs(
         f"""
         WITH page AS (
             SELECT j.id, row_number() OVER (
-                ORDER BY {SORTS[filters.sort]}, j.id DESC
+                ORDER BY {order}, j.id DESC
             ) AS position
             FROM {JOB_TABLES}
             WHERE {where}
@@ -171,6 +182,31 @@ async def list_jobs(
         {**params, "limit": filters.limit, "offset": filters.offset},
     )
     return count["total"], jobs
+
+
+async def jobs_to_embed(conn: Connection, limit: int) -> list[dict[str, Any]]:
+    """Jobs without an embedding, the newest first."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT j.id, j.title, c.name AS company, j.location, j.description
+        FROM jobs j JOIN companies c ON c.id = j.company_id
+        WHERE NOT EXISTS (SELECT FROM job_embeddings m WHERE m.job_id = j.id)
+        ORDER BY j.id DESC LIMIT :limit
+        """,
+        {"limit": limit},
+    )
+
+
+async def save_embeddings(conn: Connection, embeddings: dict[int, list[float]]) -> None:
+    await execute_many(
+        conn,
+        """
+        INSERT INTO job_embeddings (job_id, embedding)
+        VALUES (:job_id, CAST(:embedding AS vector)) ON CONFLICT DO NOTHING
+        """,
+        [{"job_id": job_id, "embedding": str(vector)} for job_id, vector in embeddings.items()],
+    )
 
 
 async def read_job(conn: Connection, job_id: int, now: datetime) -> dict[str, Any] | None:
@@ -246,6 +282,36 @@ async def add_job(
         },
     )
     return row["id"]
+
+
+async def find_companies(conn: Connection, name: str) -> list[dict[str, Any]]:
+    """The Companies whose name contains `name`, up to 5, with what their Jobs say of them."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT c.name,
+               count(*) FILTER (WHERE j.closed_at IS NULL) AS open_jobs,
+               count(*) FILTER (WHERE j.closed_at IS NOT NULL) AS closed_jobs,
+               coalesce(
+                   jsonb_agg(DISTINCT e.facts->'company_origin')
+                       FILTER (WHERE e.facts->>'company_origin' IS NOT NULL), '[]'
+               ) AS origins,
+               (SELECT coalesce(jsonb_agg(latest), '[]') FROM (
+                    SELECT j.id, j.title, j.location, j.application_status, e.match_score,
+                           j.closed_at IS NOT NULL AS closed,
+                           e.facts->'work_life_balance' AS work_life_balance
+                    FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+                    WHERE j.company_id = c.id
+                    ORDER BY j.closed_at IS NOT NULL, j.first_seen_at DESC, j.id DESC LIMIT 20
+               ) latest) AS jobs
+        FROM companies c
+        JOIN jobs j ON j.company_id = c.id
+        LEFT JOIN evaluations e ON e.job_id = j.id
+        WHERE c.name ILIKE :name
+        GROUP BY c.id ORDER BY count(*) DESC, c.name LIMIT 5
+        """,
+        {"name": f"%{_escape_like(name)}%"},
+    )
 
 
 async def find_company(conn: Connection, normalized_name: str) -> int | None:
