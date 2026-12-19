@@ -21,9 +21,10 @@ async def free(_: str) -> PriceLimit:
 
 
 class ScriptedModel:
-    """Streams `steps` in order: the chunks of a text, or a tool to call with its arguments."""
+    """Streams `steps` in order: the chunks of a text, or a tool to call with its arguments,
+    and maybe a remark before."""
 
-    def __init__(self, *steps: list[str] | tuple[str, dict[str, Any]] | Exception) -> None:
+    def __init__(self, *steps: list[str] | tuple[Any, ...] | Exception) -> None:
         self.steps = list(steps)
         self.requests: list[list[ModelMessage]] = []
         self.infos: list[AgentInfo] = []
@@ -36,7 +37,9 @@ class ScriptedModel:
         if isinstance(step, Exception):
             raise step
         if isinstance(step, tuple):
-            name, arguments = step
+            name, arguments, *remark = step
+            for text in remark:
+                yield text
             call_id = f"call_{len(self.requests)}"
             yield {0: DeltaToolCall(name, json.dumps(arguments), tool_call_id=call_id)}
             return

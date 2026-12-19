@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -56,12 +56,46 @@ class SkillUsed:
     skill: str
 
 
+class ToolStep(BaseModel):
+    """The Agent used a tool. What is here is JSON."""
+
+    type: Literal["tool"] = "tool"
+    name: str
+    arguments: dict[str, Any]
+    result: Any
+
+
+class TextStep(BaseModel):
+    """A remark before it went on."""
+
+    type: Literal["text"] = "text"
+    text: str
+
+
+type Step = Annotated[ToolStep | TextStep, Field(discriminator="type")]
+
+
+class TurnMemory(BaseModel):
+    """What the Agent did before it answered, as it is stored (ADR 0009). Raise the version when
+    what is stored can't be read as before, and keep reading the older ones."""
+
+    version: Literal[1] = 1
+    steps: list[Step] = []
+
+
+@dataclass(frozen=True)
+class PastTurn:
+    question: str
+    answer: str
+    memory: TurnMemory
+
+
 @dataclass(frozen=True)
 class AnswerFinished:
-    """The whole answer, and what `chat` needs to remember this turn in later ones."""
+    """The whole answer, and what to remember of how it was reached."""
 
     answer: str
-    memory: list[Any]
+    memory: TurnMemory
 
 
 type ChatEvent = AnswerText | SkillUsed | AnswerFinished
@@ -72,10 +106,10 @@ class Agent(Protocol):
     spend cap leaves no budget for it."""
 
     def chat(
-        self, text: str, *, instructions: str, skills: Sequence[Skill], memory: Sequence[Any]
+        self, text: str, *, instructions: str, skills: Sequence[Skill], past: Sequence[PastTurn]
     ) -> AsyncIterator[ChatEvent]:
-        """Answer what the owner says in a conversation, using `skills` as needed. `memory` is
-        that of the turns before, in order. Ends with AnswerFinished."""
+        """Answer what the owner says in a conversation, using `skills` as needed. `past`
+        are the turns before, in order. Ends with AnswerFinished."""
         ...
 
     async def draft_profile(self, text: str, current: Profile) -> Profile:

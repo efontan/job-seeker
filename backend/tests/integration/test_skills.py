@@ -250,3 +250,42 @@ async def test_the_profile_is_only_changed_next_to_its_form(talk) -> None:
     assert current["target_roles"] == ["Backend"]
     tools = {tool.name for tool in talk.model.infos[-1].function_tools}
     assert "change_profile" not in tools and "search_jobs" in tools
+
+
+async def test_what_the_tools_said_is_remembered_in_the_apps_own_format(talk) -> None:
+    job_id = await talk.collect("Rust")
+    change = {"job_ids": [job_id], "status": "saved"}
+    [_, result] = await talk.say(
+        "Save the Rust one",
+        ("change_application_status", {"job_ids": "all"}),  # refused, so not remembered
+        ("change_application_status", change, "I'll save it."),
+    )
+    [turn] = await talk.rows("SELECT memory FROM conversation_turns")
+    used = {
+        "type": "tool",
+        "name": "change_application_status",
+        "arguments": change,
+        "result": result,
+    }
+    remark = {"type": "text", "text": "I'll save it."}
+    assert turn["memory"] == {"version": 1, "steps": [remark, used]}
+
+    await talk.say("Which one?")
+    asked, called, returned, answered, _ = talk.model.requests[-1]
+    assert asked.parts[0].content == "Save the Rust one"
+    assert [part.part_kind for part in called.parts] == ["text", "tool-call"]
+    assert (called.parts[1].args, returned.parts[0].content) == (change, result)
+    assert called.parts[1].tool_call_id == returned.parts[0].tool_call_id
+    assert answered.parts[0].content == "Done"
+
+
+@pytest.mark.parametrize("memory", ['{"version": 2, "steps": []}', "[]", '{"steps": [{}]}'])
+async def test_a_memory_that_cannot_be_read_leaves_what_was_said(talk, memory) -> None:
+    await talk.say("My name is Ana")
+    await talk.execute(f"UPDATE conversation_turns SET memory = '{memory}'")
+    await talk.say("What is my name?")
+    assert [message.parts[0].content for message in talk.model.requests[-1]] == [
+        "My name is Ana",
+        "Done",
+        "What is my name?",
+    ]

@@ -1,6 +1,5 @@
 """Queries over conversations and their turns."""
 
-from collections.abc import Sequence
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -41,17 +40,18 @@ async def read_turns(conn: Connection, conversation_id: int, limit: int) -> list
     )
 
 
-async def recent_memory(
+async def recent_turns(
     conn: Connection, conversation_id: int, *, max_turns: int, max_chars: int
 ) -> list[dict[str, Any]]:
     """The latest turns that fit in `max_chars`, oldest first. The last one always does."""
     return await fetch_all(
         conn,
         """
-        SELECT question, memory, failed FROM (
-            SELECT id, question, memory, failed OR answer IS NULL AS failed,
+        SELECT question, answer, memory, failed FROM (
+            SELECT id, question, answer, memory, failed OR answer IS NULL AS failed,
                    row_number() OVER (ORDER BY id DESC) AS back,
-                   sum(length(CAST(memory AS text))) OVER (ORDER BY id DESC) AS chars
+                   sum(length(question) + coalesce(length(answer), 0)
+                       + length(CAST(memory AS text))) OVER (ORDER BY id DESC) AS chars
             FROM conversation_turns WHERE conversation_id = :conversation_id
             ORDER BY id DESC LIMIT :max_turns
         ) latest WHERE chars <= :max_chars OR back = 1 ORDER BY id
@@ -60,15 +60,17 @@ async def recent_memory(
     )
 
 
-async def add_turn(conn: Connection, conversation_id: int, question: str) -> int:
+async def add_turn(
+    conn: Connection, conversation_id: int, question: str, memory: dict[str, Any]
+) -> int:
     """A turn to be answered. Returns its id, to finish it."""
     turn = await fetch_one(
         conn,
         """
         INSERT INTO conversation_turns (conversation_id, question, memory)
-        VALUES (:conversation_id, :question, '[]') RETURNING id
+        VALUES (:conversation_id, :question, :memory) RETURNING id
         """,
-        {"conversation_id": conversation_id, "question": question},
+        {"conversation_id": conversation_id, "question": question, "memory": Jsonb(memory)},
     )
     return turn["id"]
 
@@ -78,21 +80,23 @@ async def finish_turn(
     turn_id: int,
     *,
     answer: str,
-    memory: Sequence[Any] = (),
+    memory: dict[str, Any] | None = None,
     failed: bool = False,
     profile: dict[str, Any] | None = None,
 ) -> None:
+    """Without `memory`, it keeps the one it has."""
     await execute(
         conn,
         """
         UPDATE conversation_turns
-        SET answer = :answer, memory = :memory, failed = :failed, profile = :profile
+        SET answer = :answer, memory = coalesce(CAST(:memory AS jsonb), memory),
+            failed = :failed, profile = :profile
         WHERE id = :turn_id
         """,
         {
             "turn_id": turn_id,
             "answer": answer,
-            "memory": Jsonb(list(memory)),
+            "memory": memory and Jsonb(memory),
             "failed": failed,
             "profile": profile and Jsonb(profile),
         },

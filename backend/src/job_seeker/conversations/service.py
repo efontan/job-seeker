@@ -10,7 +10,16 @@ from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from typing import Any
 
-from job_seeker.agent.interface import Agent, AgentError, AnswerFinished, ChatEvent
+from pydantic import ValidationError
+
+from job_seeker.agent.interface import (
+    Agent,
+    AgentError,
+    AnswerFinished,
+    ChatEvent,
+    PastTurn,
+    TurnMemory,
+)
 from job_seeker.conversations import queries
 from job_seeker.db import Database, make_storable
 from job_seeker.events import EventPublisher
@@ -119,13 +128,15 @@ class Conversations:
                 conversation_id = await queries.latest_conversation(conn, channel)
                 if conversation_id is None:
                     conversation_id = await queries.add_conversation(conn, channel)
-                turns = await queries.recent_memory(
+                turns = await queries.recent_turns(
                     conn,
                     conversation_id,
                     max_turns=MAX_REMEMBERED_TURNS,
                     max_chars=MAX_REMEMBERED_CHARS,
                 )
-                turn_id = await queries.add_turn(conn, conversation_id, text)
+                turn_id = await queries.add_turn(
+                    conn, conversation_id, text, TurnMemory().model_dump(mode="json")
+                )
             draft = None if profile is None else ProfileDraft(profile)
             try:
                 async with aclosing(self._answer(channel, text, turns, draft)) as events:
@@ -137,7 +148,7 @@ class Conversations:
                                     conn,
                                     turn_id,
                                     answer=make_storable(event.answer),
-                                    memory=make_storable(event.memory),
+                                    memory=make_storable(event.memory.model_dump(mode="json")),
                                     profile=draft.profile.model_dump(mode="json")
                                     if proposed
                                     else None,
@@ -177,8 +188,18 @@ class Conversations:
             text,
             instructions="\n".join(notes),
             skills=load_skills(context),
-            memory=[message for turn in turns for message in turn["memory"]],
+            past=[_past(turn) for turn in turns if not turn["failed"]],
         )
+
+
+def _past(turn: dict[str, Any]) -> PastTurn:
+    try:
+        memory = TurnMemory.model_validate(turn["memory"])
+    except ValidationError:
+        # What was said is enough to go on.
+        logger.warning("the memory of a turn can't be read")
+        memory = TurnMemory()
+    return PastTurn(turn["question"], turn["answer"], memory)
 
 
 def _reason(exc: Exception) -> str:

@@ -15,12 +15,15 @@ from pydantic_ai.exceptions import AgentRunError, OutputTokenLimitExceeded
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     ModelMessage,
-    ModelMessagesTypeAdapter,
     ModelRequest,
+    ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
     TextPart,
     TextPartDelta,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
 )
 from pydantic_ai.models import Model
 from pydantic_ai.models.decision import DecisionModelSettings
@@ -28,6 +31,7 @@ from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettin
 from pydantic_ai.models.openrouter_decisions import OpenRouterDecisionsModel
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.settings import ModelSettings
+from pydantic_core import to_jsonable_python
 
 from job_seeker.agent.interface import (
     EVALUATION_CALL,
@@ -37,8 +41,12 @@ from job_seeker.agent.interface import (
     AnswerText,
     ChatEvent,
     JobHeading,
+    PastTurn,
     Skill,
     SkillUsed,
+    TextStep,
+    ToolStep,
+    TurnMemory,
 )
 from job_seeker.agent.metering import NOT_BILLED, MeteredModel
 from job_seeker.agent.prices import OpenRouterPrices, PriceLimit
@@ -204,7 +212,7 @@ class OpenRouterAgent:
         self._request_embeddings = request_embeddings
 
     async def chat(
-        self, text: str, *, instructions: str, skills: Sequence[Skill], memory: Sequence[Any]
+        self, text: str, *, instructions: str, skills: Sequence[Skill], past: Sequence[PastTurn]
     ) -> AsyncIterator[ChatEvent]:
         model_id, model, settings = await self._prepare("chat")
         skill_of = {tool.__name__: skill.name for skill in skills for tool in skill.tools}
@@ -218,7 +226,7 @@ class OpenRouterAgent:
         try:
             async with agent.run_stream_events(
                 text,
-                message_history=ModelMessagesTypeAdapter.validate_python(memory),
+                message_history=_messages(past),
                 usage_limits=UsageLimits(request_limit=MAX_CHAT_REQUESTS),
                 timeout=MAX_CHAT_SECONDS,
             ) as events:
@@ -371,11 +379,44 @@ def _skill_text(skill: Skill) -> str:
     return f"# Skill: {skill.name}\n{skill.description}\nTools: {tools}\n\n{skill.instructions}"
 
 
-def _memory(messages: list[ModelMessage]) -> list[Any]:
-    for message in messages:
-        if isinstance(message, ModelRequest):
-            message.instructions = None  # each request brings its own
-    return ModelMessagesTypeAdapter.dump_python(messages, mode="json")
+def _memory(messages: Sequence[ModelMessage]) -> TurnMemory:
+    """What led to the answer, which is the last response. Refused calls are left out, since
+    the model made them again, and so is the model's reasoning."""
+    results = {
+        part.tool_call_id: to_jsonable_python(part.content)
+        for message in messages
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.outcome != "retried"
+    }
+    *before, _ = [message for message in messages if isinstance(message, ModelResponse)]
+    steps: list[ToolStep | TextStep] = []
+    for part in (part for response in before for part in response.parts):
+        match part:
+            case TextPart(content=text) if text.strip():
+                steps.append(TextStep(text=text))
+            case ToolCallPart(tool_name=name, tool_call_id=call_id) if call_id in results:
+                arguments = part.args_as_dict()
+                steps.append(ToolStep(name=name, arguments=arguments, result=results[call_id]))
+    return TurnMemory(steps=steps)
+
+
+def _messages(past: Sequence[PastTurn]) -> list[ModelMessage]:
+    """The turns as PydanticAI wants them."""
+    messages: list[ModelMessage] = []
+    for number, turn in enumerate(past):
+        messages.append(ModelRequest(parts=[UserPromptPart(turn.question)]))
+        said: list[TextPart] = []
+        for position, step in enumerate(turn.memory.steps):
+            if isinstance(step, TextStep):
+                said.append(TextPart(step.text))
+                continue
+            call_id = f"call_{number}_{position}"
+            call = ToolCallPart(step.name, step.arguments, tool_call_id=call_id)
+            result = ToolReturnPart(step.name, step.result, tool_call_id=call_id)
+            messages += [ModelResponse(parts=[*said, call]), ModelRequest(parts=[result])]
+            said = []
+        messages.append(ModelResponse(parts=[*said, TextPart(turn.answer)]))
+    return messages
 
 
 def _job_text(job: JobContent) -> str:

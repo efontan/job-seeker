@@ -33,7 +33,7 @@ def upgrade() -> None:
             conversation_id integer NOT NULL REFERENCES conversations (id),
             question text NOT NULL,
             answer text,  -- missing until the turn ends; for good if a restart cut it short
-            memory jsonb NOT NULL,  -- what the Agent needs to go on; only it can read it
+            memory jsonb NOT NULL,  -- job_seeker.agent.interface.TurnMemory
             failed boolean NOT NULL DEFAULT false,  -- then the answer says why
             profile jsonb,  -- as the Agent proposed it
             created_at timestamptz NOT NULL DEFAULT now()

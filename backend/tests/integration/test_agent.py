@@ -285,7 +285,7 @@ def _stream(request: httpx2.Request) -> httpx2.Response:
 
 
 async def _chat(agent: OpenRouterAgent) -> list:
-    return [event async for event in agent.chat("Hi", instructions="", skills=[], memory=[])]
+    return [event async for event in agent.chat("Hi", instructions="", skills=[], past=[])]
 
 
 async def test_a_streamed_answer_is_logged_with_the_cost_it_reports(db, ledger) -> None:
