@@ -1,10 +1,15 @@
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any
 
+from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelResponse
-from pydantic_ai.models import Model, ModelRequestParameters
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import RequestUsage
 
 from job_seeker.agent.prices import PriceLimit
 from job_seeker.spending import SpendLedger
@@ -50,27 +55,54 @@ class MeteredModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        call_id = await self._ledger.reserve(
-            operation=self._operation,
-            model=self.wrapped.model_name,
-            max_cost_usd=self._price_limit.max_cost(
-                _max_input_tokens(messages, model_request_parameters), self._max_output_tokens
-            ),
-        )
+        call_id = await self._reserve(messages, model_request_parameters)
         try:
             response = await super().request(messages, model_settings, model_request_parameters)
         except ModelHTTPError as exc:
             if exc.status_code in NOT_BILLED:
                 await self._ledger.release(call_id)
             raise
-        await self._ledger.settle(
-            call_id,
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            cost_usd=response.usage.cost,
-        )
+        await self._settle(call_id, response.usage)
         return response
 
-    def request_stream(self, *args, **kwargs):
-        # Streaming arrives with the chat Channels; until then it must not go unmetered.
-        raise NotImplementedError("streamed requests are not metered yet")
+    @asynccontextmanager
+    async def request_stream(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+        run_context: RunContext[Any] | None = None,
+    ) -> AsyncGenerator[StreamedResponse]:
+        call_id = await self._reserve(messages, model_request_parameters)
+        started = False
+        try:
+            async with super().request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as stream:
+                started = True
+                yield stream
+        except ModelHTTPError as exc:
+            if not started and exc.status_code in NOT_BILLED:
+                await self._ledger.release(call_id)
+            raise
+        # The cost comes last. An answer that was cut short has none, and counts in full.
+        await self._settle(call_id, stream.usage)
+
+    async def _reserve(
+        self, messages: list[ModelMessage], parameters: ModelRequestParameters
+    ) -> int:
+        return await self._ledger.reserve(
+            operation=self._operation,
+            model=self.wrapped.model_name,
+            max_cost_usd=self._price_limit.max_cost(
+                _max_input_tokens(messages, parameters), self._max_output_tokens
+            ),
+        )
+
+    async def _settle(self, call_id: int, usage: RequestUsage) -> None:
+        await self._ledger.settle(
+            call_id,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_usd=usage.cost,
+        )

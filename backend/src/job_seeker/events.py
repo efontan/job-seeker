@@ -58,7 +58,7 @@ class JobEvaluated(DomainEvent):
 
 @dataclass(frozen=True)
 class SpendCapHit(DomainEvent):
-    """Model work paused at the Spend Cap. Published once per day for each cap."""
+    """A model call did not fit under the Spend Cap. Published once per day for each cap."""
 
     cap_usd: str
     spent_usd: str

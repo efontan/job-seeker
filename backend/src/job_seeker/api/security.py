@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketClose
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -47,8 +48,8 @@ class BrowserProtection:
     - Host names: in a DNS rebinding attack, a page's own domain is pointed at this server so
       the browser lets it read the answers. Such a request still carries the attacker's domain
       as its Host. An IP address can't be rebound, so those are always accepted.
-    - Origins: browsers let any page send simple POST requests anywhere, and say in the Origin
-      header who is asking. Requests without it don't come from a page.
+    - Origins: browsers let any page send simple POST requests and open WebSockets anywhere, and
+      say in the Origin header who is asking. Requests without it don't come from a page.
     """
 
     def __init__(self, app: ASGIApp, allowed_hosts: Iterable[str]) -> None:
@@ -56,6 +57,10 @@ class BrowserProtection:
         self._allowed = {"localhost", *(host.lower().rstrip(".") for host in allowed_hosts)}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            app = WebSocketClose() if self._rejection(scope) else self._app
+            await app(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
@@ -82,7 +87,7 @@ class BrowserProtection:
             )
         origin = headers.get("origin")
         if (
-            scope["method"] not in SAFE_METHODS
+            scope.get("method") not in SAFE_METHODS  # a WebSocket has none, and can do anything
             and origin is not None
             and urlsplit(origin).netloc.lower() != host.lower()
         ):

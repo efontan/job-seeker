@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Chat } from "../Chat";
 import { api, type Profile, type ProfileVersion } from "../api";
 import { ErrorMessage, useAssessments } from "../components";
 import { capitalize, formatDateTime } from "../format";
@@ -8,6 +9,7 @@ const SENIORITIES = ["junior", "semi_senior", "senior", "staff", "principal"];
 const PROFICIENCIES = ["basic", "proficient", "expert"];
 const LANGUAGE_LEVELS = ["basic", "intermediate", "advanced", "native"];
 const WORK_LIFE_BALANCES = ["high", "moderate", "low", "poor"];
+const FILLED_IN = "Filled in by the Agent. Review it, then save.";
 const label = (value: string) => capitalize(value.replace("_", " "));
 
 export function ProfilePage() {
@@ -64,6 +66,30 @@ function ProfileEditor({ saved }: { saved: ProfileVersion }) {
   return (
     <div className="profile">
       <ReEvaluate />
+      <section className="draft">
+        <h2>Build it with the Agent</h2>
+        <Chat
+          channel="profile"
+          hint="Paste your CV or say what you are looking for. The Agent asks about the rest and fills in the form below; nothing is saved until you save."
+          form={{
+            profile,
+            // What was typed while the Agent answered wins over what it proposes.
+            fill: (proposed, changed, sent) => {
+              const free = changed.filter(
+                (field) => JSON.stringify(profile[field]) === JSON.stringify(sent[field]),
+              );
+              const filled = Object.fromEntries(free.map((field) => [field, proposed[field]]));
+              replace(
+                { ...profile, ...filled },
+                free.length === changed.length
+                  ? FILLED_IN
+                  : "Filled in by the Agent, except for what you were editing. Review it, then save.",
+              );
+            },
+            load: (proposed) => replace(proposed, FILLED_IN),
+          }}
+        />
+      </section>
       <DraftFromText current={profile} disabled={save.isPending} apply={replace} />
       <form
         onSubmit={(event) => {
@@ -139,7 +165,7 @@ function DraftFromText(props: {
     mutationFn: () => api.draftProfile(text, props.current),
     onSuccess: (profile) => {
       setText("");
-      props.apply(profile, "Filled in by the Agent. Review it, then save.");
+      props.apply(profile, FILLED_IN);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["spending"] }),
   });

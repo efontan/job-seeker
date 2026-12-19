@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router";
 import { SettingsDialog } from "./SettingsDialog";
+import { ChatPage } from "./pages/ChatPage";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
 import { ProfilePage } from "./pages/ProfilePage";
@@ -14,6 +15,7 @@ export function App() {
         <span className="brand">Job Seeker</span>
         <nav>
           <NavLink to="/jobs">Jobs</NavLink>
+          <NavLink to="/chat">Chat</NavLink>
           <NavLink to="/profile">Profile</NavLink>
           <NavLink to="/sources">Sources</NavLink>
         </nav>
@@ -31,6 +33,7 @@ export function App() {
           <Route path="/" element={<Navigate to="/jobs" replace />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id" element={<JobPage />} />
+          <Route path="/chat" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="*" element={<p>This page does not exist.</p>} />

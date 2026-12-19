@@ -16,11 +16,11 @@ from job_seeker.agent.interface import EVALUATION_CALL, Agent, AgentNotConfigure
 from job_seeker.assessment import queries
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
 from job_seeker.db import Connection, Database
-from job_seeker.events import EventConsumer, EventPublisher, JobCollected, JobEvaluated, SpendCapHit
+from job_seeker.events import EventConsumer, EventPublisher, JobCollected, JobEvaluated
 from job_seeker.profile import Profile
 from job_seeker.profile.queries import current_version
-from job_seeker.spending import SpendCapReached, Spending, start_of_day
-from job_seeker.spending.queries import count_calls_since, mark_cap_reached
+from job_seeker.spending import SpendCapReached, start_of_day
+from job_seeker.spending.queries import count_calls_since
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +69,6 @@ class AssessmentService:
                     elif isinstance(failure, SpendCapReached | AgentNotConfigured):
                         if not stopping:
                             logger.info("assessments paused: %s", failure)
-                            if isinstance(failure, SpendCapReached):
-                                await self._tell_cap_reached(failure.spending)
                         stopping = True
                     elif isinstance(failure, Exception):
                         # When everything fails, it is not about the Jobs. Try again at the
@@ -146,13 +144,6 @@ class AssessmentService:
             await queries.save_evaluation(conn, job_id, version_id, evaluation, model)
             await queries.finish(conn, job_id, item["requested_at"])
             await self._publisher.publish(conn, JobEvaluated(job_id))
-
-    async def _tell_cap_reached(self, spending: Spending) -> None:
-        today = start_of_day(self._clock(), self._tz).date()
-        async with self._db.begin() as conn:
-            if await mark_cap_reached(conn, today):
-                event = SpendCapHit(f"{spending.cap_usd:.2f}", f"{spending.today_usd:.2f}")
-                await self._publisher.publish(conn, event)
 
     async def _retry_later(self, item: dict[str, Any], error: str) -> None:
         async with self._db.begin() as conn:

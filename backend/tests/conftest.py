@@ -24,7 +24,7 @@ TEST_DATABASE_URL = os.environ.get(
 TABLES = (
     "companies, sources, jobs, listings, collection_runs, events, event_consumers,"
     " profile_versions, model_calls, pending_assessments, triages, evaluations,"
-    " match_notifications"
+    " match_notifications, conversations, conversation_turns, job_embeddings"
 )
 
 

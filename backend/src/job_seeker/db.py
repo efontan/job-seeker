@@ -88,3 +88,17 @@ def _is_clean_text(text: str) -> bool:
     except UnicodeEncodeError:
         return False
     return "\0" not in text
+
+
+def make_storable(value: Any) -> Any:
+    """`value` (JSON-like data) without what `is_storable` finds wrong with it."""
+    match value:
+        case str() if not _is_clean_text(value):
+            return value.encode(errors="replace").decode().replace("\0", "")
+        case float() if not math.isfinite(value):
+            return None
+        case Mapping():
+            return {make_storable(key): make_storable(item) for key, item in value.items()}
+        case list() | tuple():
+            return [make_storable(item) for item in value]
+    return value

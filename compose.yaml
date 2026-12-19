@@ -26,6 +26,7 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_NEW_JOBS_TOPIC_ID: ${TELEGRAM_NEW_JOBS_TOPIC_ID:-}
       TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
+      TELEGRAM_ASK_TOPIC_ID: ${TELEGRAM_ASK_TOPIC_ID:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     ports:
       - "${API_PORT:-8347}:8000"
@@ -49,6 +50,7 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_NEW_JOBS_TOPIC_ID: ${TELEGRAM_NEW_JOBS_TOPIC_ID:-}
       TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
+      TELEGRAM_ASK_TOPIC_ID: ${TELEGRAM_ASK_TOPIC_ID:-}
     depends_on:
       # The api runs migrations on start; wait for it.
       api:
