@@ -145,10 +145,10 @@ async def queue_newly_passed(conn: Connection) -> None:
 
 
 async def next_due(
-    conn: Connection, now: datetime, *, evaluated_today: int, limit: int
+    conn: Connection, now: datetime, *, running: list[int], evaluated_today: int, limit: int
 ) -> list[dict[str, Any]]:
-    """The next Jobs to assess. Those the owner asked for come first and have no daily limit;
-    then the newest, and the older ones asked for in bulk at the end."""
+    """The next Jobs to assess, besides the `running` ones. Those the owner asked for come first
+    and have no daily limit; then the newest, and the older ones asked for in bulk at the end."""
     return await fetch_all(
         conn,
         f"""
@@ -159,6 +159,7 @@ async def next_due(
             FROM pending_assessments p
             JOIN jobs j ON j.id = p.job_id
             WHERE p.not_before <= :now AND {ASSESSABLE} AND {SKIP_REASON} IS NULL
+              AND p.job_id <> ALL(CAST(:running AS int[]))
         ), numbered AS (
             SELECT *, row_number() OVER (
                 PARTITION BY step, asked_for ORDER BY older, first_seen_at DESC, job_id DESC
@@ -178,6 +179,7 @@ async def next_due(
         {
             "now": now,
             "posted_since": posted_since(now),
+            "running": running,
             "evaluated_today": evaluated_today,
             "limit": limit,
         },

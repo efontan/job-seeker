@@ -1,5 +1,4 @@
-"""What is assessed without being asked for: a daily limit and a minimum seniority. The
-Profile's work intensity becomes work-life balance.
+"""What is assessed without being asked for: a daily limit and a minimum seniority.
 
 Revision ID: 0007
 Revises: 0006
@@ -34,27 +33,11 @@ def upgrade() -> None:
             ADD COLUMN scope varchar(20) NOT NULL DEFAULT 'automatic',
             ADD CONSTRAINT ck_pending_assessments_scope
                 CHECK (scope IN ('automatic', 'older', 'requested'));
-
-        UPDATE profile_versions
-        SET data = data - 'work_intensity_tolerance' || jsonb_build_object(
-            'min_work_life_balance',
-            CASE data ->> 'work_intensity_tolerance'
-                WHEN 'low' THEN 'high' WHEN 'moderate' THEN 'moderate'
-                WHEN 'high' THEN 'low' WHEN 'grind' THEN 'poor' END)
-        WHERE data ? 'work_intensity_tolerance';
     """)
 
 
 def downgrade() -> None:
     op.execute("""
-        UPDATE profile_versions
-        SET data = data - 'min_work_life_balance' || jsonb_build_object(
-            'work_intensity_tolerance',
-            CASE data ->> 'min_work_life_balance'
-                WHEN 'high' THEN 'low' WHEN 'moderate' THEN 'moderate'
-                WHEN 'low' THEN 'high' WHEN 'poor' THEN 'grind' END)
-        WHERE data ? 'min_work_life_balance';
-
         ALTER TABLE pending_assessments DROP COLUMN scope;
         ALTER TABLE settings DROP COLUMN daily_evaluation_limit, DROP COLUMN min_seniority;
         ALTER TABLE listings DROP COLUMN seniority;

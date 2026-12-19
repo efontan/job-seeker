@@ -336,7 +336,7 @@ async def test_a_consumer_never_skips_an_event_committed_late(pipeline) -> None:
 
 
 async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) -> None:
-    for n in range(12):
+    for n in range(40):
         await pipeline.collect(f"Job {n}")
     triage = pipeline.agent.triage
 
@@ -349,7 +349,7 @@ async def test_a_job_added_during_a_long_queue_does_not_wait_for_it(pipeline) ->
     pipeline.agent.triage = triage_while_the_owner_adds_a_job
     await pipeline.service.run_pending()
     titles = [title for step, title in pipeline.agent.calls if step == "evaluate"]
-    assert titles.index("Manual") < 5
+    assert titles.index("Manual") < 20
 
 
 async def test_retry_now_ends_every_wait(pipeline) -> None:
@@ -478,3 +478,56 @@ async def test_older_jobs_are_re_evaluated_apart_and_last(pipeline, monkeypatch)
     assert await pipeline.reevaluate() == 2
     await pipeline.service.run_pending()
     assert pipeline.titles() == ["Applied", "Recent", "Older"]
+
+
+async def test_a_slow_evaluation_holds_up_nothing_else(pipeline) -> None:
+    await pipeline.collect("Slow")
+    for n in range(25):
+        await pipeline.collect(f"Job {n}")
+    evaluate = pipeline.agent.evaluate
+    others_done = asyncio.Event()
+
+    async def evaluate_slowly(job, profile):
+        if job.title == "Slow":
+            await asyncio.wait_for(others_done.wait(), 5)
+        answer = await evaluate(job, profile)
+        if len(pipeline.titles()) == 25:
+            others_done.set()
+        return answer
+
+    pipeline.agent.evaluate = evaluate_slowly
+    # First in the queue, so the rest has to overtake it.
+    await pipeline.execute("UPDATE jobs SET is_manual = true WHERE title = 'Slow'")
+    await pipeline.service.run_pending()
+    assert len(await pipeline.evaluated()) == 26
+    assert pipeline.titles()[-1] == "Slow"
+
+
+async def test_the_daily_limit_is_exact_with_jobs_at_the_same_time(pipeline) -> None:
+    await pipeline.execute("UPDATE settings SET daily_evaluation_limit = 13")
+    evaluate = pipeline.agent.evaluate
+
+    async def recorded_late(job, profile):
+        await asyncio.sleep(0.01)
+        async with pipeline.db.begin() as conn:
+            await execute(
+                conn,
+                "INSERT INTO model_calls (operation, model, cost_usd, created_at)"
+                " VALUES ('evaluate', 'm', 0, :now)",
+                {"now": pipeline.now},
+            )
+        return await evaluate(job, profile)
+
+    pipeline.agent.evaluate = recorded_late
+    for n in range(30):
+        await pipeline.collect(f"Job {n}")
+    await pipeline.service.run_pending()
+    assert len(pipeline.titles()) == 13
+
+
+async def test_when_every_job_fails_the_rest_is_left_for_later(pipeline) -> None:
+    for n in range(40):
+        await pipeline.collect(f"Job {n}")
+    pipeline.agent.triages = {f"Job {n}": AgentError("The model is down") for n in range(40)}
+    await pipeline.service.run_pending()
+    assert len(pipeline.agent.calls) < 40

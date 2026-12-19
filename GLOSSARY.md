@@ -129,4 +129,4 @@ _Avoid_: Company analysis, company evaluation, company report
 
 **Work-Life Balance**:
 How well working at a Company leaves room for the rest of life: High, Moderate, Low or Poor.
-_Avoid_: Work intensity, burnout score, workload
+_Avoid_: Burnout score, workload
