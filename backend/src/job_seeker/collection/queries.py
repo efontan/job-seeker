@@ -123,8 +123,9 @@ async def add_listings(
         conn,
         """
         INSERT INTO listings
-            (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
-        VALUES (:job_id, :source_id, :external_id, :url, :raw, :now, :now)
+            (job_id, source_id, external_id, url, raw, seniority, first_seen_at, last_seen_at)
+        VALUES (:job_id, :source_id, :external_id, :url, :raw,
+                CAST(:seniority AS seniority), :now, :now)
         """,
         [{"job_id": job_id, **_listing_params(source_id, item, now)} for job_id, item in listings],
     )
@@ -136,7 +137,8 @@ async def update_seen_listings(
     await execute_many(
         conn,
         """
-        UPDATE listings SET last_seen_at = :now, gone_at = NULL, url = :url, raw = :raw
+        UPDATE listings SET last_seen_at = :now, gone_at = NULL, url = :url, raw = :raw,
+            seniority = CAST(:seniority AS seniority)
         WHERE source_id = :source_id AND external_id = :external_id
         """,
         [_listing_params(source_id, item, now) for item in listings],
@@ -188,5 +190,6 @@ def _listing_params(source_id: int, item: FetchedJob, now: datetime) -> dict[str
         "external_id": item.external_id,
         "url": item.url,
         "raw": Jsonb(item.raw),
+        "seniority": item.seniority,
         "now": now,
     }

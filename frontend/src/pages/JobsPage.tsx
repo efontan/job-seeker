@@ -27,26 +27,18 @@ function toApiQuery(params: URLSearchParams): string {
     if (value) query.set(name, value);
   }
   const status = params.get("status");
-  if (!status) {
-    // Default view: everything the owner has not dismissed.
-    for (const name of ["none", ...APPLICATION_STATUSES]) {
-      if (name !== "dismissed") query.append("application_status", name);
-    }
-  } else if (status !== "any") {
-    query.set("application_status", status);
-  }
+  if (status) query.set("application_status", status);
   const eligibility = params.get("eligibility");
-  if (!eligibility) {
-    // Default view: what the owner can take, as far as is known.
-    query.append("eligibility", "eligible");
-    query.append("eligibility", "pending");
-  } else if (eligibility !== "any") {
-    query.set("eligibility", eligibility);
-  }
+  if (eligibility) query.set("eligibility", eligibility);
+  query.set("view", showsAll(params) ? "all" : "relevant");
+  if (!query.has("closed")) query.set("closed", "all");
   query.set("limit", String(PAGE_SIZE));
   query.set("offset", String((pageOf(params) - 1) * PAGE_SIZE));
   return query.toString();
 }
+
+/** The tab: every Job, or only those that may interest the owner. */
+const showsAll = (params: URLSearchParams) => params.get("view") === "all";
 
 const pageOf = (params: URLSearchParams) => Math.max(1, Math.floor(Number(params.get("page"))) || 1);
 
@@ -61,6 +53,9 @@ export function JobsPage() {
   });
   const assessments = useAssessments();
   const pending = assessments.data?.pending ?? 0;
+  const limitReached =
+    assessments.data !== undefined &&
+    assessments.data.evaluations_today >= assessments.data.daily_evaluation_limit;
   const queryClient = useQueryClient();
   // As the worker assesses Jobs, show the results.
   useEffect(() => {
@@ -108,6 +103,7 @@ export function JobsPage() {
           <p className="muted">
             {total.toLocaleString("en")} found
             {pending > 0 && `, ${pending.toLocaleString("en")} waiting for Evaluation`}
+            {pending > 0 && limitReached && " (today's limit is reached)"}
           </p>
         )}
         <button className="add" onClick={() => setAdding(true)}>
@@ -115,7 +111,22 @@ export function JobsPage() {
         </button>
       </div>
       {adding && <AddJobDialog close={() => setAdding(false)} />}
-      <Filters params={params} setParam={setParam} clear={() => setParams({})} />
+      <nav className="tabs" aria-label="Which Jobs">
+        {(["", "all"] as const).map((view) => (
+          <Link
+            key={view}
+            to={{ search: view && `?view=${view}` }}
+            aria-current={showsAll(params) === (view === "all") ? "page" : undefined}
+          >
+            {view === "all" ? "All Jobs" : "Jobs"}
+          </Link>
+        ))}
+      </nav>
+      <Filters
+        params={params}
+        setParam={setParam}
+        clear={() => setParams(showsAll(params) ? { view: "all" } : {})}
+      />
       <ErrorMessage error={jobs.error} />
       {jobs.isPending && <p className="muted">Loading Jobs…</p>}
       {jobs.isSuccess && total === 0 && (
@@ -214,6 +225,7 @@ function Filters(props: {
   clear: () => void;
 }) {
   const { params, setParam } = props;
+  const all = showsAll(params);
   const sources = useQuery({ queryKey: ["sources"], queryFn: api.sources });
   const days = [
     ["", "Any time"],
@@ -234,7 +246,7 @@ function Filters(props: {
       </select>
     </label>
   );
-  const active = [...params.keys()].filter((name) => name !== "page" && name !== "sort").length;
+  const active = [...params.keys()].filter((name) => !["page", "sort", "view"].includes(name)).length;
   return (
     <section className="filters" aria-label="Filters">
       <SearchBox value={params.get("q") ?? ""} commit={(q) => setParam("q", q, true)} />
@@ -242,16 +254,17 @@ function Filters(props: {
         <summary>Filters{active > 0 && ` (${active})`}</summary>
         <div className="filter-grid">
           {select("status", "Application Status", [
-            ["", "Not dismissed"],
-            ["any", "Any"],
+            ["", "Any"],
             ["none", "No status"],
-            ...APPLICATION_STATUSES.map((status) => [status, capitalize(status)]),
+            ...APPLICATION_STATUSES.filter((status) => all || status !== "dismissed").map(
+              (status) => [status, capitalize(status)],
+            ),
           ])}
-          {select("eligibility", "Eligibility", [
-            ["", "Eligible or not evaluated"],
-            ["any", "Any"],
-            ...ELIGIBILITIES.map((value) => [value, ELIGIBILITY_LABELS[value]]),
-          ])}
+          {all &&
+            select("eligibility", "Eligibility", [
+              ["", "Any"],
+              ...ELIGIBILITIES.map((value) => [value, ELIGIBILITY_LABELS[value]]),
+            ])}
           {select("min_match_score", "Match Score", [
             ["", "Any"],
             ...[90, 80, 70, 60, 50].map((score) => [String(score), `${score} or more`]),
@@ -264,11 +277,12 @@ function Filters(props: {
             ["", "All Sources"],
             ...(sources.data ?? []).map((source) => [String(source.id), source.name]),
           ])}
-          {select("closed", "Availability", [
-            ["", "Open"],
-            ["closed", "Closed"],
-            ["all", "Open and Closed"],
-          ])}
+          {all &&
+            select("closed", "Availability", [
+              ["", "Open and Closed"],
+              ["open", "Open"],
+              ["closed", "Closed"],
+            ])}
           {select("posted_within_days", "Posted", days)}
           {select("found_within_days", "Found", days)}
           {select("sort", "Sort by", [

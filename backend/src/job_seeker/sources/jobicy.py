@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from job_seeker.seniority import certain_seniority
 from job_seeker.sources.base import FetchedJob, get_json
 
 API = "https://jobicy.com/api/jobs"
@@ -47,4 +48,8 @@ def _parse(item: dict[str, Any]) -> FetchedJob:
         description=item.get("jobDescription") or "",
         posted_at=datetime.fromisoformat(published) if published else None,
         raw=item,
+        # Empty when the Job is open to any level.
+        seniority=certain_seniority(
+            item["jobTitle"], item.get("jobLevelSlugs") or [], labels_suffice=True
+        ),
     )

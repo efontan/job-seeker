@@ -69,8 +69,8 @@ class Profile(BaseModel):
     company_preferences: Text = Field("", description="Preferred Company stage and size")
     salary_expectations: Text = Field("", description="Amount, currency and period")
     languages: Items[SpokenLanguage] = []
-    work_intensity_tolerance: Literal["low", "moderate", "high", "grind"] | None = Field(
-        None, description="The most demanding workplace they would accept"
+    min_work_life_balance: Literal["high", "moderate", "low", "poor"] | None = Field(
+        None, description="The lowest work-life balance they would accept in a workplace"
     )
     dealbreakers: Items[Name] = []
     eligibility: EligibilityCriteria = EligibilityCriteria()

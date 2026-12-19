@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { APPLICATION_STATUSES, api, type ApplicationStatus, type Eligibility, type Job } from "./api";
-import { capitalize } from "./format";
+import { capitalize, formatLabel } from "./format";
 
 export function ErrorMessage({ error }: { error: Error | null }) {
   return error && <p role="alert" className="error">{error.message}</p>;
@@ -31,7 +31,14 @@ export const ELIGIBILITY_LABELS: Record<Eligibility, string> = {
   pending: "Not evaluated yet",
   ineligible: "Ineligible",
   triage_rejected: "Rejected by Triage",
+  skipped: "Not assessed",
 };
+
+/** Why a Job was not assessed. */
+export function skipReason(job: Job): string {
+  if (job.skip_reason === "too_old") return "Posted over 14 days ago";
+  return `${formatLabel(job.seniority ?? "")}: below your minimum seniority`;
+}
 
 /** Counts of Jobs to assess, kept fresh while the worker goes through them. */
 export function useAssessments() {
@@ -42,12 +49,17 @@ export function useAssessments() {
   });
 }
 
+const NO_SCORE: Partial<Record<Eligibility, string>> = {
+  triage_rejected: "Rejected",
+  skipped: "None",
+};
+
 /** The Match Score, or why there is none. */
 export function MatchScore({ job }: { job: Job }) {
   if (!job.evaluation) {
     return (
       <span className="muted">
-        {job.eligibility === "triage_rejected" ? "Rejected" : "Pending"}
+        {NO_SCORE[job.eligibility] ?? "Pending"}
       </span>
     );
   }
@@ -65,6 +77,8 @@ export function AssessmentBadges({ job }: { job: Job }) {
   return (
     <>
       {job.eligibility === "ineligible" && <span className="badge">Ineligible</span>}
+      {job.eligibility === "triage_rejected" && <span className="badge">Rejected by Triage</span>}
+      {job.eligibility === "skipped" && <span className="badge">{skipReason(job)}</span>}
       {job.eligibility === "eligible" && job.evaluation?.origin_unknown && (
         <span className="badge">Origin unknown</span>
       )}

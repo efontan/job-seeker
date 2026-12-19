@@ -27,6 +27,18 @@ async def spent_since(conn: Connection, starts: datetime) -> Decimal:
     return calls["spent"]
 
 
+async def count_calls_since(conn: Connection, operation: str, starts: datetime) -> int:
+    calls = await fetch_one(
+        conn,
+        """
+        SELECT count(*) AS made FROM model_calls
+        WHERE operation = :operation AND created_at >= :starts
+        """,
+        {"operation": operation, "starts": starts},
+    )
+    return calls["made"]
+
+
 async def add_call(
     conn: Connection, *, operation: str, model: str, cost_usd: Decimal, now: datetime
 ) -> int:

@@ -4,6 +4,13 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 COMMENT ON EXTENSION vector IS 'vector data type and ivfflat and hnsw access methods';
 
+CREATE TYPE public.seniority AS ENUM (
+    'junior',
+    'semi_senior',
+    'senior',
+    'lead'
+);
+
 CREATE TABLE public.alembic_version (
     version_num character varying(32) NOT NULL
 );
@@ -114,7 +121,8 @@ CREATE TABLE public.listings (
     raw jsonb NOT NULL,
     first_seen_at timestamp with time zone NOT NULL,
     last_seen_at timestamp with time zone NOT NULL,
-    gone_at timestamp with time zone
+    gone_at timestamp with time zone,
+    seniority public.seniority
 );
 
 CREATE SEQUENCE public.listings_id_seq
@@ -153,6 +161,8 @@ CREATE TABLE public.pending_assessments (
     attempts integer DEFAULT 0 NOT NULL,
     not_before timestamp with time zone DEFAULT '1970-01-01 00:00:00+00'::timestamp with time zone NOT NULL,
     error text,
+    scope character varying(20) DEFAULT 'automatic'::character varying NOT NULL,
+    CONSTRAINT ck_pending_assessments_scope CHECK (((scope)::text = ANY ((ARRAY['automatic'::character varying, 'older'::character varying, 'requested'::character varying])::text[]))),
     CONSTRAINT ck_pending_assessments_step CHECK (((step)::text = ANY ((ARRAY['triage'::character varying, 'evaluation'::character varying])::text[])))
 );
 
@@ -183,6 +193,8 @@ CREATE TABLE public.settings (
     triage_min_company_origin real DEFAULT 0.1 NOT NULL,
     triage_min_match real DEFAULT 0.05 NOT NULL,
     triage_pass real DEFAULT 0.6 NOT NULL,
+    daily_evaluation_limit integer DEFAULT 1000 NOT NULL,
+    min_seniority public.seniority DEFAULT 'senior'::public.seniority,
     CONSTRAINT ck_settings_single_row CHECK ((id = 1))
 );
 

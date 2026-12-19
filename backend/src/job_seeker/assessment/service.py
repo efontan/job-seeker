@@ -2,23 +2,25 @@
 
 Every collected Job is queued in `pending_assessments` and leaves it when it is rejected by
 Triage or evaluated. Whatever stops the work (the spend cap, no Profile yet, a failing
-model) leaves the Job there, so it only waits.
+model) leaves the Job there, so it only waits. So do the daily limit of Evaluations and the
+filters of what is assessed without being asked for (ADR 0007).
 """
 
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
-from job_seeker.agent.interface import Agent, AgentNotConfigured
+from job_seeker.agent.interface import EVALUATION_CALL, Agent, AgentNotConfigured
 from job_seeker.assessment import queries
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
 from job_seeker.db import Connection, Database
 from job_seeker.events import EventConsumer, EventPublisher, JobCollected, JobEvaluated
 from job_seeker.profile import Profile
 from job_seeker.profile.queries import current_version
-from job_seeker.spending import SpendCapReached
+from job_seeker.spending import SpendCapReached, start_of_day
+from job_seeker.spending.queries import count_calls_since
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ class AssessmentService:
         agent: Agent,
         publisher: EventPublisher,
         collected: EventConsumer[JobCollected],
+        tz: tzinfo,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._db = db
@@ -41,6 +44,7 @@ class AssessmentService:
         self._publisher = publisher
         self._clock = clock
         self._collected = collected
+        self._tz = tz
 
     async def run_pending(self) -> None:
         """Assess every Job that is due, until none is left or model work has to stop."""
@@ -52,7 +56,15 @@ class AssessmentService:
                 version = await current_version(conn)
                 if version is None:  # nothing to measure Jobs against yet
                     return
-                batch = await queries.next_due(conn, self._clock(), CONCURRENT_JOBS)
+                now = self._clock()
+                batch = await queries.next_due(
+                    conn,
+                    now,
+                    evaluated_today=await count_calls_since(
+                        conn, EVALUATION_CALL, start_of_day(now, self._tz)
+                    ),
+                    limit=CONCURRENT_JOBS,
+                )
             if not batch:
                 return
             profile = Profile.model_validate(version["data"])

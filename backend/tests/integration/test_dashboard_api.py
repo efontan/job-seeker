@@ -232,7 +232,7 @@ async def test_frontend_routes_load_the_app_but_unknown_api_paths_do_not(
 
 async def _assess(db, jobs) -> None:
     """Backend Engineer: Eligible, 85. Frontend Engineer: Ineligible, 40. Data Engineer:
-    rejected by Triage. SRE: pending."""
+    rejected by Triage. SRE: found too long ago to be assessed."""
     async with db.begin() as conn:
         await execute(conn, "INSERT INTO profile_versions (data) VALUES ('{}')")
         for title, eligibility in (("Backend Engineer", 0.9), ("Data Engineer", 0.05)):
@@ -266,8 +266,10 @@ async def _assess(db, jobs) -> None:
         ("eligibility=eligible", ["Backend Engineer"]),
         ("eligibility=ineligible", ["Frontend Engineer"]),
         ("eligibility=triage_rejected", ["Data Engineer"]),
-        ("eligibility=pending&closed=all", ["SRE"]),
-        ("eligibility=eligible&eligibility=pending&closed=all", ["Backend Engineer", "SRE"]),
+        ("eligibility=skipped&closed=all", ["SRE"]),
+        ("eligibility=eligible&eligibility=skipped&closed=all", ["Backend Engineer", "SRE"]),
+        # Eligible, or saved. Not the dismissed one nor the Closed one.
+        ("view=relevant&closed=all", ["Backend Engineer", "Frontend Engineer"]),
         ("min_match_score=41", ["Backend Engineer"]),
         ("sort=match", ["Backend Engineer", "Frontend Engineer", "Data Engineer"]),
         ("outdated=true", []),
@@ -295,9 +297,64 @@ async def test_saving_the_profile_marks_evaluations_outdated(client, jobs, db) -
     outdated = (await client.get("/api/jobs?outdated=true&sort=title")).json()["items"]
     assert [job["title"] for job in outdated] == ["Backend Engineer", "Frontend Engineer"]
     # The Job rejected by Triage is dismissed, so it is left alone.
-    assert (await client.get("/api/assessments")).json() == {"pending": 0, "outdated": 2}
+    assert await _counts(client) == (0, 2, 0)
     assert (await client.post("/api/assessments/re-evaluate")).json() == {"queued": 2}
-    assert (await client.get("/api/assessments")).json() == {"pending": 2, "outdated": 0}
+    assert await _counts(client) == (2, 0, 0)
+
+
+async def _counts(client) -> tuple[int, int, int]:
+    counts = (await client.get("/api/assessments")).json()
+    return counts["pending"], counts["outdated"], counts["outdated_older"]
+
+
+async def test_older_outdated_jobs_are_counted_and_re_evaluated_apart(client, jobs, db) -> None:
+    await _assess(db, jobs)
+    async with db.begin() as conn:
+        await execute(
+            conn,
+            "UPDATE jobs SET posted_at = now() - interval '15 days'"
+            " WHERE title IN ('Backend Engineer', 'Frontend Engineer')",
+        )
+    await client.put("/api/profile", json={"target_roles": ["Platform"]})
+
+    assert await _counts(client) == (0, 1, 1)  # the saved one does not count as older
+    queued = await client.post("/api/assessments/re-evaluate?older=true")
+    assert queued.json() == {"queued": 1}
+    assert await _counts(client) == (1, 1, 0)
+
+
+async def test_a_skipped_job_says_why_and_can_be_evaluated_anyway(client, jobs, db) -> None:
+    job_id = jobs["Backend Engineer"]
+    path = f"/api/jobs/{job_id}"
+    job = (await client.get(path)).json()
+    assert (job["eligibility"], job["skip_reason"], job["seniority"]) == ("pending", None, None)
+
+    async with db.begin() as conn:
+        await execute(
+            conn, "UPDATE listings SET seniority = 'junior' WHERE job_id = :id", {"id": job_id}
+        )
+    job = (await client.get(path)).json()
+    assert (job["eligibility"], job["skip_reason"]) == ("skipped", "below_min_seniority")
+    assert job["seniority"] == "junior"
+    relevant = (await client.get("/api/jobs?view=relevant")).json()["items"]
+    assert [job["title"] for job in relevant] == ["Frontend Engineer"]
+
+    assert (await client.post(f"{path}/evaluate")).status_code == 202
+    assert (await client.get(path)).json()["eligibility"] == "pending"
+    assert (await client.post(f"/api/jobs/{jobs['SRE']}/evaluate")).status_code == 409
+
+
+async def test_assessment_limits_are_saved(client) -> None:
+    before = (await client.get("/api/settings")).json()
+    assert (before["daily_evaluation_limit"], before["min_seniority"]) == (1000, "senior")
+
+    changes = {"daily_evaluation_limit": 50, "min_seniority": "none"}
+    assert (await client.patch("/api/settings", json=changes)).json() == {**before, **changes}
+    # Other changes leave them alone.
+    other = await client.patch("/api/settings", json={"triage_pass": 0.5})
+    assert other.json()["min_seniority"] == "none"
+    refused = await client.patch("/api/settings", json={"min_seniority": "wizard"})
+    assert refused.status_code == 422
 
 
 async def test_triage_settings_are_saved_and_checked(client) -> None:

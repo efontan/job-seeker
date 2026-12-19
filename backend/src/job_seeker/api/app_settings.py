@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -8,6 +8,7 @@ from job_seeker.api.dependencies import Db
 from job_seeker.app_settings import queries
 from job_seeker.app_settings.queries import TRIAGE_THRESHOLDS
 from job_seeker.assessment.queries import retry_now
+from job_seeker.seniority import Seniority
 
 router = APIRouter(prefix="/api/settings")
 
@@ -20,6 +21,8 @@ class SettingsUpdate(BaseModel):
 
     collection_time: str | None = Field(None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     daily_spend_cap_usd: Decimal | None = Field(None, ge=0, le=1000, decimal_places=2)
+    daily_evaluation_limit: int | None = Field(None, ge=0, le=1_000_000)
+    min_seniority: Seniority | Literal["none"] | None = None
     agent_model: ModelId | None = None
     triage_model: ModelId | None = None
     triage_min_profession: Threshold | None = None
@@ -35,6 +38,8 @@ def _settings_json(row: dict[str, Any], request: Request) -> dict[str, Any]:
         "collection_time": row["collection_time"].strftime("%H:%M"),
         "collection_timezone": config.collection_timezone,
         "daily_spend_cap_usd": float(row["daily_spend_cap_usd"]),
+        "daily_evaluation_limit": row["daily_evaluation_limit"],
+        "min_seniority": row["min_seniority"] or "none",
         "agent_model": row["agent_model"],
         "triage_model": row["triage_model"],
         **{name: row[name] for name in TRIAGE_THRESHOLDS},

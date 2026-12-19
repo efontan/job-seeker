@@ -60,8 +60,15 @@ _Avoid_: Stage, state, pipeline status
 The owner's structured description of themselves as a candidate: experience, technologies, the kind of position sought, and other preferences. Built from free text through a conversation with the agent.
 _Avoid_: CV, resume, user
 
+**Skipped Job**:
+An open Job that is stored but not assessed, because it was posted more than 14 days ago or is certain to be below the Minimum Seniority. The owner can have it evaluated anyway.
+_Avoid_: Filtered, discarded, ignored
+
+**Minimum Seniority**:
+The lowest level, set by the owner, that a Job may ask for to be assessed without being asked: Junior, Semi Senior, Senior or Lead (which includes Staff, Principal, Expert, Manager and Director).
+
 **Triage**:
-A fast, cheap first assessment of every new Job that gives probabilities for: same profession as the Profile, Eligibility, Company origin, and likely match. Only Jobs that pass Triage get an Evaluation.
+A fast, cheap first assessment of every new Job that is not skipped, which gives probabilities for: same profession as the Profile, Eligibility, Company origin, and likely match. Only Jobs that pass Triage get an Evaluation.
 _Avoid_: Pre-screen, classification
 
 **Evaluation**:
@@ -117,9 +124,9 @@ _Avoid_: Alert, post
 The minimum Match Score (default 70, set by the owner) for a Job to get a Match Notification.
 
 **Company Research**:
-An on-demand, web-sourced assessment of a Company: culture, funding and valuation history, employee sentiment, and how intense or burnout-prone working there is. Only produced when the owner asks for it. Ends in a Work Intensity rating and a short verdict.
+An on-demand, web-sourced assessment of a Company: culture, funding and valuation history, employee sentiment, and what work-life balance it offers. Only produced when the owner asks for it. Ends in a Work-Life Balance rating and a short verdict.
 _Avoid_: Company analysis, company evaluation, company report
 
-**Work Intensity**:
-How demanding and burnout-prone working at a Company is: Low, Moderate, High or Grind.
-_Avoid_: Burnout score, workload
+**Work-Life Balance**:
+How well working at a Company leaves room for the rest of life: High, Moderate, Low or Poor.
+_Avoid_: Work intensity, burnout score, workload

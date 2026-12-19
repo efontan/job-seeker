@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from job_seeker.seniority import certain_seniority
 from job_seeker.sources.base import FetchedJob, get_json, remote_location
 
 API = "https://himalayas.app/jobs/api/search"
@@ -30,7 +31,12 @@ class HimalayasAdapter:
         by_id: dict[str, FetchedJob] = {}  # queries overlap
         for query in config.get("queries", DEFAULT_QUERIES):
             for page in range(1, MAX_PAGES + 1):
-                body = await get_json(client, API, {"q": query, "country": country, "page": page})
+                body = await get_json(
+                    client,
+                    API,
+                    # Without gigs that train AI models: labelling data, rating answers.
+                    {"q": query, "country": country, "page": page, "ai_training": "hide"},
+                )
                 for item in body["jobs"]:
                     job = _parse(item)
                     by_id[job.external_id] = job
@@ -53,4 +59,8 @@ def _parse(item: dict[str, Any]) -> FetchedJob:
         description=item.get("description") or "",
         posted_at=datetime.fromtimestamp(int(published), UTC) if published else None,
         raw=item,
+        # Jobs that state no level are labelled too, mostly "Mid-level", so a label is not enough.
+        seniority=certain_seniority(
+            item["title"], item.get("seniority") or [], labels_suffice=False
+        ),
     )

@@ -83,10 +83,11 @@ async def run(settings: Settings) -> None:
     async with db.begin() as conn:
         await fail_interrupted_runs(conn, _now())
         await retry_now(conn)  # the API key may be new
-    ledger = SpendLedger(db, ZoneInfo(settings.collection_timezone))
+    tz = ZoneInfo(settings.collection_timezone)
+    ledger = SpendLedger(db, tz)
     agent = create_agent(db, ledger, settings.openrouter_api_key)
     assessments = AssessmentService(
-        db, agent, OutboxPublisher(), OutboxConsumer(db, "triage", JobCollected)
+        db, agent, OutboxPublisher(), OutboxConsumer(db, "triage", JobCollected), tz
     )
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:

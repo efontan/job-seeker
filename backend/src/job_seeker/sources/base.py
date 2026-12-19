@@ -5,6 +5,8 @@ from typing import Any, ClassVar, Protocol
 
 import httpx
 
+from job_seeker.seniority import Seniority
+
 
 @dataclass(frozen=True)
 class FetchedJob:
@@ -18,6 +20,8 @@ class FetchedJob:
     description: str
     posted_at: datetime | None
     raw: dict[str, Any] = field(repr=False)
+    # The highest level the Job may be at; None unless certain.
+    seniority: Seniority | None = None
 
 
 class SourceAdapter(Protocol):

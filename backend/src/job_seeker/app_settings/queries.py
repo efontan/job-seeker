@@ -12,7 +12,15 @@ TRIAGE_THRESHOLDS = (
     "triage_pass",
 )
 COLUMNS = ", ".join(
-    ("collection_time", "daily_spend_cap_usd", "agent_model", "triage_model", *TRIAGE_THRESHOLDS)
+    (
+        "collection_time",
+        "daily_spend_cap_usd",
+        "daily_evaluation_limit",
+        "min_seniority",
+        "agent_model",
+        "triage_model",
+        *TRIAGE_THRESHOLDS,
+    )
 )
 
 
@@ -21,7 +29,8 @@ async def read_settings(conn: Connection) -> dict[str, Any]:
 
 
 async def update_settings(conn: Connection, changes: dict[str, Any]) -> dict[str, Any]:
-    """`changes` has every setting; the ones that are None keep their value."""
+    """`changes` has every setting; the ones that are None keep their value.
+    A `min_seniority` of "none" removes the minimum."""
     thresholds = ", ".join(
         f"{name} = coalesce(CAST(:{name} AS real), {name})" for name in TRIAGE_THRESHOLDS
     )
@@ -32,6 +41,11 @@ async def update_settings(conn: Connection, changes: dict[str, Any]) -> dict[str
             collection_time = coalesce(CAST(:collection_time AS time), collection_time),
             daily_spend_cap_usd =
                 coalesce(CAST(:daily_spend_cap_usd AS numeric), daily_spend_cap_usd),
+            daily_evaluation_limit =
+                coalesce(CAST(:daily_evaluation_limit AS int), daily_evaluation_limit),
+            min_seniority = CASE
+                WHEN CAST(:min_seniority AS text) IS NULL THEN min_seniority
+                ELSE CAST(nullif(CAST(:min_seniority AS text), 'none') AS seniority) END,
             agent_model = coalesce(CAST(:agent_model AS text), agent_model),
             triage_model = coalesce(CAST(:triage_model AS text), triage_model),
             {thresholds}

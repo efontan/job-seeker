@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from job_seeker.application_status import ApplicationStatus
+from job_seeker.assessment.queries import SENIORITY, SKIP_REASON, TRACKED, posted_since
 from job_seeker.db import Connection, execute, fetch_all, fetch_one
 from job_seeker.jobs.filters import JobFilters
 
@@ -19,18 +20,27 @@ SORTS = {
     "title": "lower(j.title)",
 }
 
-# What every query over Jobs reads from.
+# What every query over Jobs reads from. They all take the parameter `posted_since`.
 JOB_TABLES = """
     jobs j
     JOIN companies c ON c.id = j.company_id
     LEFT JOIN evaluations e ON e.job_id = j.id
     LEFT JOIN triage_outcomes t ON t.job_id = j.id
+    LEFT JOIN pending_assessments p ON p.job_id = j.id
 """
-ELIGIBILITY = """
+ELIGIBILITY = f"""
     CASE WHEN e.eligible THEN 'eligible'
          WHEN NOT e.eligible THEN 'ineligible'
-         WHEN t.outcome = 'rejected' THEN 'triage_rejected'
+         WHEN t.outcome = 'rejected' AND p.scope IS DISTINCT FROM 'requested'
+             THEN 'triage_rejected'
+         WHEN {SKIP_REASON} IS NOT NULL THEN 'skipped'
          ELSE 'pending' END
+"""
+RELEVANT = f"""
+    ({TRACKED} OR (
+        j.closed_at IS NULL AND j.application_status IS DISTINCT FROM 'dismissed'
+        AND (j.is_manual OR {ELIGIBILITY} IN ('eligible', 'pending'))
+    ))
 """
 EVALUATION_OUTDATED = "e.profile_version_id < (SELECT max(id) FROM profile_versions)"
 
@@ -39,6 +49,8 @@ JOB_COLUMNS = f"""
     j.application_status,
     jsonb_build_object('id', c.id, 'name', c.name) AS company,
     {ELIGIBILITY} AS eligibility,
+    {SKIP_REASON} AS skip_reason,
+    {SENIORITY} AS seniority,
     CASE WHEN e.job_id IS NOT NULL THEN jsonb_build_object(
         'match_score', e.match_score,
         'origin_unknown', e.origin_unknown,
@@ -78,7 +90,7 @@ JOB_DETAIL_COLUMNS = """
         'model', t.model,
         'created_at', t.created_at
     ) END AS triage,
-    (SELECT p.error FROM pending_assessments p WHERE p.job_id = j.id) AS assessment_error
+    p.error AS assessment_error
 """
 
 
@@ -86,7 +98,9 @@ def _where(filters: JobFilters, now: datetime) -> tuple[str, dict[str, Any]]:
     """A WHERE condition over JOB_TABLES, and its parameters. Values only
     ever travel as parameters; the SQL text is made of the constants below."""
     conditions = ["true"]
-    params: dict[str, Any] = {}
+    params: dict[str, Any] = {"posted_since": posted_since(now)}
+    if filters.view == "relevant":
+        conditions.append(RELEVANT)
     # Every word must appear somewhere, so "acme backend" finds Acme's backend Jobs.
     for n, word in enumerate(filters.q.split()):
         name = f"word_{n}"
@@ -117,8 +131,8 @@ def _where(filters: JobFilters, now: datetime) -> tuple[str, dict[str, Any]]:
             "j.closed_at IS NULL" if filters.closed == "open" else "j.closed_at IS NOT NULL"
         )
     if filters.posted_within_days:
-        params["posted_since"] = now - timedelta(days=filters.posted_within_days)
-        conditions.append("j.posted_at >= :posted_since")
+        params["posted_after"] = now - timedelta(days=filters.posted_within_days)
+        conditions.append("j.posted_at >= :posted_after")
     if filters.found_within_days:
         params["found_since"] = now - timedelta(days=filters.found_within_days)
         conditions.append("j.first_seen_at >= :found_since")
@@ -159,7 +173,7 @@ async def list_jobs(
     return count["total"], jobs
 
 
-async def read_job(conn: Connection, job_id: int) -> dict[str, Any] | None:
+async def read_job(conn: Connection, job_id: int, now: datetime) -> dict[str, Any] | None:
     return await fetch_one(
         conn,
         f"""
@@ -167,7 +181,7 @@ async def read_job(conn: Connection, job_id: int) -> dict[str, Any] | None:
         FROM {JOB_TABLES}
         WHERE j.id = :job_id
         """,
-        {"job_id": job_id},
+        {"job_id": job_id, "posted_since": posted_since(now)},
     )
 
 

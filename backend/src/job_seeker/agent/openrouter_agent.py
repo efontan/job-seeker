@@ -15,7 +15,7 @@ from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettin
 from pydantic_ai.models.openrouter_decisions import OpenRouterDecisionsModel
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 
-from job_seeker.agent.interface import AgentError, AgentNotConfigured, JobHeading
+from job_seeker.agent.interface import EVALUATION_CALL, AgentError, AgentNotConfigured, JobHeading
 from job_seeker.agent.metering import MeteredModel
 from job_seeker.agent.prices import OpenRouterPrices, PriceLimit
 from job_seeker.app_settings.queries import read_settings
@@ -129,7 +129,7 @@ class OpenRouterAgent:
 
     async def evaluate(self, job: JobContent, profile: Profile) -> tuple[Evaluation, str]:
         prompt = f"Profile:\n{profile.model_dump_json()}\n\n{_job_text(job)}"
-        return await self._run("evaluate", EVALUATE, prompt, Evaluation)
+        return await self._run(EVALUATION_CALL, EVALUATE, prompt, Evaluation)
 
     async def read_job_heading(self, text: str) -> JobHeading:
         text = text[:MAX_DESCRIPTION_CHARS]

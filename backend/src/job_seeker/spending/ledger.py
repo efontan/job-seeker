@@ -40,6 +40,11 @@ class SpendCapReached(Exception):
         )
 
 
+def start_of_day(now: datetime, tz: tzinfo) -> datetime:
+    """When the day that limits apply to began."""
+    return datetime.combine(now.astimezone(tz).date(), time.min, tzinfo=tz)
+
+
 class SpendLedger:
     def __init__(
         self,
@@ -56,8 +61,7 @@ class SpendLedger:
             return await self._today(conn)
 
     async def _today(self, conn: Connection, *, lock: bool = False) -> Spending:
-        today = self._clock().astimezone(self._tz).date()
-        starts = datetime.combine(today, time.min, tzinfo=self._tz)
+        starts = start_of_day(self._clock(), self._tz)
         # Two statements: the sum must be read after the lock is held, to see the
         # reservations of whoever held it before.
         cap = await queries.read_cap(conn, lock=lock)

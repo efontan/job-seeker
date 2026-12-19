@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field
 from job_seeker.assessment.models import Evaluation, JobContent, TriageProbabilities
 from job_seeker.profile import Name, Profile
 
+# How Evaluations are called in the ledger of Model Calls.
+EVALUATION_CALL = "evaluate"
+
 
 class AgentError(Exception):
     """The Agent could not do what was asked. The message is fit to show the owner."""
