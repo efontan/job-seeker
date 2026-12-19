@@ -16,11 +16,13 @@ from urllib.parse import urldefrag
 import httpx
 
 from job_seeker.agent.interface import Agent
-from job_seeker.db import Connection, Database, execute, fetch_one, is_storable
+from job_seeker.db import Connection, Database, is_storable
 from job_seeker.events import EventPublisher
 from job_seeker.html_text import html_to_text, text_to_html
 from job_seeker.identity import job_identity
-from job_seeker.jobs import MANUAL_SOURCE_KIND, insert_job, lock_new_jobs
+from job_seeker.jobs import queries
+from job_seeker.jobs.service import insert_job
+from job_seeker.sources.queries import manual_source_id
 
 MAX_PAGE_BYTES = 3_000_000
 MAX_TEXT_CHARS = 100_000
@@ -143,12 +145,10 @@ async def add_manual_job(
             url = page
     if url is not None and not text:
         async with db.begin() as conn:
-            known = await fetch_one(
-                conn, "SELECT job_id FROM listings WHERE url = :url LIMIT 1", {"url": url}
-            )
+            known = await queries.find_job_by_url(conn, url)
             if known is not None:
-                await _reopen(conn, known["job_id"])
-                return known["job_id"], False
+                await _reopen(conn, known)
+                return known, False
 
     if text:
         job = JobText(text, text_to_html(text))
@@ -168,13 +168,11 @@ async def add_manual_job(
     location = heading.location or "Not stated"
 
     async with db.begin() as conn:
-        await lock_new_jobs(conn)
+        await queries.lock_new_jobs(conn)
         identity = job_identity(heading.company, heading.title, location)
-        known = await fetch_one(
-            conn, "SELECT id FROM jobs WHERE identity_hash = :identity", {"identity": identity}
-        )
+        known = (await queries.jobs_by_identity(conn, [identity])).get(identity)
         if known is not None:
-            job_id = known["id"]
+            job_id = known
             await _reopen(conn, job_id)
         else:
             job_id = await insert_job(
@@ -196,40 +194,16 @@ async def add_manual_job(
 async def _reopen(conn: Connection, job_id: int) -> None:
     """The owner adding a Closed Job says it is open. It becomes a Manual Job, or the next
     Collection Run would close it again."""
-    await execute(
-        conn,
-        """
-        UPDATE jobs SET closed_at = NULL, is_manual = true
-        WHERE id = :job_id AND closed_at IS NOT NULL
-        """,
-        {"job_id": job_id},
-    )
+    await queries.reopen_as_manual(conn, job_id)
 
 
 async def _add_listing(conn: Connection, job_id: int, url: str, now: datetime) -> None:
-    source = await fetch_one(
+    await queries.add_manual_listing(
         conn,
-        """
-        INSERT INTO sources (kind, name, enabled) VALUES (:kind, 'Added by hand', false)
-        ON CONFLICT (name) DO UPDATE SET kind = excluded.kind
-        RETURNING id
-        """,
-        {"kind": MANUAL_SOURCE_KIND},
-    )
-    await execute(
-        conn,
-        """
-        INSERT INTO listings
-            (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
-        VALUES (:job_id, :source_id, :external_id, :url, '{}', :now, :now)
-        ON CONFLICT (source_id, external_id) DO NOTHING
-        """,
-        {
-            "job_id": job_id,
-            "source_id": source["id"],
-            # With the Job, since a careers page can list several under one URL.
-            "external_id": hashlib.sha256(f"{job_id} {url}".encode()).hexdigest(),
-            "url": url,
-            "now": now,
-        },
+        job_id=job_id,
+        source_id=await manual_source_id(conn),
+        # With the Job, since a careers page can list several under one URL.
+        external_id=hashlib.sha256(f"{job_id} {url}".encode()).hexdigest(),
+        url=url,
+        now=now,
     )

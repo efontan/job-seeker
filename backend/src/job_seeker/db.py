@@ -55,6 +55,18 @@ async def fetch_all(
     return [dict(row) for row in (await execute(conn, sql, params)).mappings()]
 
 
+async def read_versions(conn: Connection) -> dict[str, Any]:
+    """The schema's migration and the pgvector extension in use."""
+    return await fetch_one(
+        conn,
+        """
+        SELECT (SELECT version_num FROM alembic_version) AS schema_version,
+               (SELECT extversion FROM pg_extension WHERE extname = 'vector')
+                   AS pgvector
+        """,
+    )
+
+
 def is_storable(value: Any) -> bool:
     """Whether Postgres can store `value` (JSON-like data) as text or jsonb. It rejects NUL
     characters, broken Unicode and non-finite numbers, all of which JSON can carry."""

@@ -7,7 +7,8 @@ import pytest
 
 from job_seeker.agent import AgentError, AgentNotConfigured
 from job_seeker.assessment.models import Evaluation, JobContent, JobFacts, TriageProbabilities
-from job_seeker.assessment.service import AssessmentService, queue_outdated, retry_now
+from job_seeker.assessment.queries import queue_outdated, retry_now
+from job_seeker.assessment.service import AssessmentService
 from job_seeker.db import Database, execute, fetch_all, fetch_one
 from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher
 from job_seeker.profile import Profile, save_profile

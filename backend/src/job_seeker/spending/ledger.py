@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 
-from job_seeker.db import Connection, Database, execute, fetch_one
+from job_seeker.db import Connection, Database
+from job_seeker.spending import queries
 
 logger = logging.getLogger(__name__)
 
@@ -59,18 +60,9 @@ class SpendLedger:
         starts = datetime.combine(today, time.min, tzinfo=self._tz)
         # Two statements: the sum must be read after the lock is held, to see the
         # reservations of whoever held it before.
-        settings = await fetch_one(
-            conn, f"SELECT daily_spend_cap_usd FROM settings {'FOR UPDATE' if lock else ''}"
-        )
-        calls = await fetch_one(
-            conn,
-            """
-            SELECT coalesce(sum(cost_usd), 0) AS spent FROM model_calls
-            WHERE created_at >= :starts
-            """,
-            {"starts": starts},
-        )
-        return Spending(calls["spent"], settings["daily_spend_cap_usd"], starts + timedelta(days=1))
+        cap = await queries.read_cap(conn, lock=lock)
+        spent = await queries.spent_since(conn, starts)
+        return Spending(spent, cap, starts + timedelta(days=1))
 
     async def reserve(self, *, operation: str, model: str, max_cost_usd: Decimal) -> int:
         """Count a call at the most it can cost, before making it. Returns its id, to settle
@@ -79,21 +71,9 @@ class SpendLedger:
             spending = await self._today(conn, lock=True)
             if spending.paused or spending.today_usd + max_cost_usd > spending.cap_usd:
                 raise SpendCapReached(spending, max_cost_usd)
-            call = await fetch_one(
-                conn,
-                """
-                INSERT INTO model_calls (operation, model, cost_usd, created_at)
-                VALUES (:operation, :model, :max_cost_usd, :now)
-                RETURNING id
-                """,
-                {
-                    "operation": operation,
-                    "model": model,
-                    "max_cost_usd": max_cost_usd,
-                    "now": self._clock(),
-                },
+            return await queries.add_call(
+                conn, operation=operation, model=model, cost_usd=max_cost_usd, now=self._clock()
             )
-        return call["id"]
 
     async def settle(
         self, call_id: int, *, input_tokens: int, output_tokens: int, cost_usd: Decimal | None
@@ -102,23 +82,15 @@ class SpendLedger:
         if cost_usd is None:
             logger.warning("model call %s reported no cost; counting the most possible", call_id)
         async with self._db.begin() as conn:
-            await execute(
+            await queries.settle_call(
                 conn,
-                """
-                UPDATE model_calls
-                SET input_tokens = :input_tokens, output_tokens = :output_tokens,
-                    cost_usd = coalesce(CAST(:cost_usd AS numeric), cost_usd)
-                WHERE id = :call_id
-                """,
-                {
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "cost_usd": cost_usd,
-                    "call_id": call_id,
-                },
+                call_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cost_usd=cost_usd,
             )
 
     async def release(self, call_id: int) -> None:
         """Forget a call that was certainly not billed."""
         async with self._db.begin() as conn:
-            await execute(conn, "DELETE FROM model_calls WHERE id = :call_id", {"call_id": call_id})
+            await queries.delete_call(conn, call_id)

@@ -12,17 +12,18 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from job_seeker.agent.openrouter_agent import create_agent
-from job_seeker.assessment.service import AssessmentService, retry_now
-from job_seeker.collection.runs import (
+from job_seeker.app_settings.queries import read_settings
+from job_seeker.assessment.queries import retry_now
+from job_seeker.assessment.service import AssessmentService
+from job_seeker.collection.queries import (
     claim_next_run,
     fail_interrupted_runs,
     last_runs_requested_at,
-    next_scheduled_run,
-    request_run,
 )
+from job_seeker.collection.runs import next_scheduled_run, request_run
 from job_seeker.collection.service import CollectionService
 from job_seeker.config import Settings
-from job_seeker.db import Database, create_database, fetch_one
+from job_seeker.db import Database, create_database
 from job_seeker.events import JobCollected, OutboxConsumer, OutboxPublisher, wake_on_events
 from job_seeker.sources import default_adapters
 from job_seeker.spending import SpendLedger
@@ -41,7 +42,7 @@ async def tick(
 ) -> None:
     async with db.begin() as conn:
         last_run_at, last_scheduled_at = await last_runs_requested_at(conn)
-        owner_settings = await fetch_one(conn, "SELECT collection_time FROM settings")
+        owner_settings = await read_settings(conn)
         due = next_scheduled_run(
             last_run_at,
             last_scheduled_at,

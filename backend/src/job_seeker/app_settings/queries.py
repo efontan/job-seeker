@@ -1,0 +1,41 @@
+"""Queries over the owner's settings, a table with a single row."""
+
+from typing import Any
+
+from job_seeker.db import Connection, fetch_one
+
+TRIAGE_THRESHOLDS = (
+    "triage_min_profession",
+    "triage_min_eligibility",
+    "triage_min_company_origin",
+    "triage_min_match",
+    "triage_pass",
+)
+COLUMNS = ", ".join(
+    ("collection_time", "daily_spend_cap_usd", "agent_model", "triage_model", *TRIAGE_THRESHOLDS)
+)
+
+
+async def read_settings(conn: Connection) -> dict[str, Any]:
+    return await fetch_one(conn, f"SELECT {COLUMNS} FROM settings")
+
+
+async def update_settings(conn: Connection, changes: dict[str, Any]) -> dict[str, Any]:
+    """`changes` has every setting; the ones that are None keep their value."""
+    thresholds = ", ".join(
+        f"{name} = coalesce(CAST(:{name} AS real), {name})" for name in TRIAGE_THRESHOLDS
+    )
+    return await fetch_one(
+        conn,
+        f"""
+        UPDATE settings SET
+            collection_time = coalesce(CAST(:collection_time AS time), collection_time),
+            daily_spend_cap_usd =
+                coalesce(CAST(:daily_spend_cap_usd AS numeric), daily_spend_cap_usd),
+            agent_model = coalesce(CAST(:agent_model AS text), agent_model),
+            triage_model = coalesce(CAST(:triage_model AS text), triage_model),
+            {thresholds}
+        RETURNING {COLUMNS}
+        """,
+        changes,
+    )

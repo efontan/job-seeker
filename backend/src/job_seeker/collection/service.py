@@ -9,15 +9,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from psycopg.types.json import Jsonb
 
+from job_seeker.collection import queries
 from job_seeker.collection.engineering_filter import is_engineering_title
 from job_seeker.collection.validation import problem_with
-from job_seeker.db import Connection, Database, execute, execute_many, fetch_all
+from job_seeker.db import Connection, Database
 from job_seeker.events import CollectionRunFinished, EventPublisher, JobClosed
 from job_seeker.identity import job_identity
-from job_seeker.jobs import MANUAL_SOURCE_KIND, insert_job, lock_new_jobs
+from job_seeker.jobs.queries import jobs_by_identity, lock_new_jobs
+from job_seeker.jobs.service import insert_job
 from job_seeker.sources import FetchedJob, SourceAdapter
+from job_seeker.sources.queries import sources_to_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +61,7 @@ class CollectionService:
         # an older last_seen_at was not seen by this run.
         started = self._clock()
         async with self._db.begin() as conn:
-            sources = await fetch_all(
-                conn,
-                """
-                SELECT id, kind, name, config FROM sources
-                WHERE enabled AND kind <> :manual ORDER BY id
-                """,
-                {"manual": MANUAL_SOURCE_KIND},
-            )
+            sources = await sources_to_fetch(conn)
         logger.info("collection run %s: fetching %d sources", run_id, len(sources))
 
         fetched = await asyncio.gather(*(self._fetch(source) for source in sources))
@@ -84,7 +79,9 @@ class CollectionService:
                     async with conn.begin_nested():  # a savepoint
                         await self._persist(conn, source["id"], result, started, source_stats)
                         if self._adapters[source["kind"]].complete:
-                            source_stats.gone = await self._mark_gone(conn, source["id"], started)
+                            source_stats.gone = await queries.mark_unseen_listings_gone(
+                                conn, source["id"], started
+                            )
                 except Exception as exc:  # one bad Source must not sink the run
                     logger.exception("collection run %s: source %s failed", run_id, source["name"])
                     stats[source["name"]] = SourceStats(
@@ -93,19 +90,12 @@ class CollectionService:
 
             await self._close_vanished_jobs(conn, started)
             status = _status(list(stats.values()))
-            await execute(
+            await queries.finish_run(
                 conn,
-                """
-                UPDATE collection_runs
-                SET status = :status, finished_at = :finished_at, stats = :stats
-                WHERE id = :run_id
-                """,
-                {
-                    "status": status,
-                    "finished_at": self._clock(),
-                    "stats": Jsonb({name: asdict(s) for name, s in stats.items()}),
-                    "run_id": run_id,
-                },
+                run_id,
+                status,
+                {name: asdict(source_stats) for name, source_stats in stats.items()},
+                self._clock(),
             )
             await self._publisher.publish(conn, CollectionRunFinished(run_id, status))
 
@@ -135,28 +125,12 @@ class CollectionService:
         fetched = self._without_malformed(fetched, source_id, stats)
         # What is already known is read up front and written back in batches, so the
         # number of queries depends on how many Jobs are new, not on how many were fetched.
-        job_by_listing = {
-            row["external_id"]: row["job_id"]
-            for row in await fetch_all(
-                conn,
-                """
-                SELECT external_id, job_id FROM listings
-                WHERE source_id = :source_id AND external_id = ANY(:external_ids)
-                """,
-                {
-                    "source_id": source_id,
-                    "external_ids": [item.external_id for item in fetched],
-                },
-            )
-        }
-        job_by_identity = {
-            row["identity_hash"]: row["id"]
-            for row in await fetch_all(
-                conn,
-                "SELECT id, identity_hash FROM jobs WHERE identity_hash = ANY(:identities)",
-                {"identities": [job_identity(i.company, i.title, i.location) for i in fetched]},
-            )
-        }
+        job_by_listing = await queries.jobs_by_listing(
+            conn, source_id, [item.external_id for item in fetched]
+        )
+        job_by_identity = await jobs_by_identity(
+            conn, [job_identity(i.company, i.title, i.location) for i in fetched]
+        )
         seen_jobs: set[int] = set()
         seen_listings: list[FetchedJob] = []
         new_listings: list[tuple[int, FetchedJob]] = []
@@ -199,32 +173,10 @@ class CollectionService:
             job_by_listing[item.external_id] = job_id
             stats.new_listings += 1
 
-        await execute_many(
-            conn,
-            """
-            INSERT INTO listings
-                (job_id, source_id, external_id, url, raw, first_seen_at, last_seen_at)
-            VALUES (:job_id, :source_id, :external_id, :url, :raw, :now, :now)
-            """,
-            [
-                {"job_id": job_id, **_listing_params(source_id, item, now)}
-                for job_id, item in new_listings
-            ],
-        )
+        await queries.add_listings(conn, source_id, new_listings, now)
         # After the inserts: a Source may return the same Listing twice in one fetch.
-        await execute_many(
-            conn,
-            """
-            UPDATE listings SET last_seen_at = :now, gone_at = NULL, url = :url, raw = :raw
-            WHERE source_id = :source_id AND external_id = :external_id
-            """,
-            [_listing_params(source_id, item, now) for item in seen_listings],
-        )
-        await execute(
-            conn,
-            "UPDATE jobs SET last_seen_at = :now, closed_at = NULL WHERE id = ANY(:job_ids)",
-            {"now": now, "job_ids": list(seen_jobs)},
-        )
+        await queries.update_seen_listings(conn, source_id, seen_listings, now)
+        await queries.update_seen_jobs(conn, list(seen_jobs), now)
 
     def _without_malformed(
         self, fetched: list[FetchedJob], source_id: int, stats: SourceStats
@@ -240,42 +192,9 @@ class CollectionService:
                 sound.append(item)
         return sound
 
-    async def _mark_gone(self, conn: Connection, source_id: int, started: datetime) -> int:
-        result = await execute(
-            conn,
-            """
-            UPDATE listings SET gone_at = :started
-            WHERE source_id = :source_id AND gone_at IS NULL AND last_seen_at < :started
-            """,
-            {"started": started, "source_id": source_id},
-        )
-        return result.rowcount
-
     async def _close_vanished_jobs(self, conn: Connection, now: datetime) -> None:
-        vanished = await fetch_all(
-            conn,
-            """
-            UPDATE jobs SET closed_at = :now
-            WHERE closed_at IS NULL AND NOT is_manual AND NOT EXISTS (
-                SELECT FROM listings l JOIN sources s ON s.id = l.source_id
-                WHERE l.job_id = jobs.id AND l.gone_at IS NULL AND s.kind <> :manual
-            )
-            RETURNING id
-            """,
-            {"now": now, "manual": MANUAL_SOURCE_KIND},
-        )
-        for job in vanished:
-            await self._publisher.publish(conn, JobClosed(job["id"]))
-
-
-def _listing_params(source_id: int, item: FetchedJob, now: datetime) -> dict[str, Any]:
-    return {
-        "source_id": source_id,
-        "external_id": item.external_id,
-        "url": item.url,
-        "raw": Jsonb(item.raw),
-        "now": now,
-    }
+        for job_id in await queries.close_vanished_jobs(conn, now):
+            await self._publisher.publish(conn, JobClosed(job_id))
 
 
 def _status(stats: list[SourceStats]) -> str:

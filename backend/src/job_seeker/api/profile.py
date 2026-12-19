@@ -5,8 +5,7 @@ from pydantic import BaseModel, Field
 
 from job_seeker.agent import Agent
 from job_seeker.api.dependencies import Db
-from job_seeker.db import fetch_all
-from job_seeker.profile import Profile, current_version, save_profile
+from job_seeker.profile import Profile, queries, save_profile
 
 router = APIRouter(prefix="/api/profile")
 
@@ -30,7 +29,7 @@ def _version_json(version: dict[str, Any]) -> dict[str, Any]:
 async def read_profile(db: Db) -> dict[str, Any]:
     """The current Profile Version; id is null until a Profile is saved."""
     async with db.begin() as conn:
-        version = await current_version(conn)
+        version = await queries.current_version(conn)
     if version is None:
         return {"id": None, "created_at": None, "profile": Profile()}
     return _version_json(version)
@@ -46,9 +45,7 @@ async def write_profile(profile: Profile, db: Db) -> dict[str, Any]:
 @router.get("/versions")
 async def list_profile_versions(db: Db) -> list[dict[str, Any]]:
     async with db.begin() as conn:
-        versions = await fetch_all(
-            conn, "SELECT id, data, created_at FROM profile_versions ORDER BY id DESC LIMIT 50"
-        )
+        versions = await queries.latest_versions(conn)
     return [_version_json(version) for version in versions]
 
 

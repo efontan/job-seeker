@@ -23,7 +23,7 @@ from job_seeker.api import (
 )
 from job_seeker.api.security import BrowserProtection
 from job_seeker.config import Settings
-from job_seeker.db import create_database, fetch_one
+from job_seeker.db import create_database, read_versions
 from job_seeker.manual_jobs import PageReader, UnreadableJob
 from job_seeker.spending import SpendCapReached, SpendLedger
 
@@ -83,14 +83,7 @@ def create_app(
     async def health() -> JSONResponse:
         try:
             async with db.begin() as conn:
-                versions = await fetch_one(
-                    conn,
-                    """
-                    SELECT (SELECT version_num FROM alembic_version) AS schema_version,
-                           (SELECT extversion FROM pg_extension WHERE extname = 'vector')
-                               AS pgvector
-                    """,
-                )
+                versions = await read_versions(conn)
         except SQLAlchemyError:
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ok", **versions})

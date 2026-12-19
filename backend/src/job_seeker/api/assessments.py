@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from job_seeker.api.dependencies import Db
-from job_seeker.assessment.service import count_assessments, queue_outdated
+from job_seeker.assessment.queries import count_assessments, queue_outdated
 
 router = APIRouter(prefix="/api/assessments")
 

@@ -5,7 +5,8 @@ from typing import Any
 import httpx
 import pytest
 
-from job_seeker.collection.runs import claim_next_run, request_run
+from job_seeker.collection.queries import claim_next_run
+from job_seeker.collection.runs import request_run
 from job_seeker.collection.service import CollectionService
 from job_seeker.db import Database, execute
 from job_seeker.events import OutboxPublisher

@@ -1,11 +1,10 @@
 """The Profile: the owner's structured description of themselves as a candidate."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
-from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from job_seeker.db import Connection, fetch_one, is_storable
+from job_seeker.db import is_storable
 
 
 def _storable(text: str) -> str:
@@ -75,22 +74,3 @@ class Profile(BaseModel):
     )
     dealbreakers: Items[Name] = []
     eligibility: EligibilityCriteria = EligibilityCriteria()
-
-
-async def current_version(conn: Connection) -> dict[str, Any] | None:
-    return await fetch_one(
-        conn, "SELECT id, data, created_at FROM profile_versions ORDER BY id DESC LIMIT 1"
-    )
-
-
-async def save_profile(conn: Connection, profile: Profile) -> dict[str, Any]:
-    """Save `profile` as a new Profile Version. Saving it unchanged keeps the current one,
-    so Evaluations do not become outdated for nothing."""
-    current = await current_version(conn)
-    if current is not None and Profile.model_validate(current["data"]) == profile:
-        return current
-    return await fetch_one(
-        conn,
-        "INSERT INTO profile_versions (data) VALUES (:data) RETURNING id, data, created_at",
-        {"data": Jsonb(profile.model_dump(mode="json"))},
-    )

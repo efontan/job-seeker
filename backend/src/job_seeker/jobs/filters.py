@@ -1,0 +1,31 @@
+"""Which Jobs the owner wants to see."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from job_seeker.application_status import ApplicationStatus
+from job_seeker.db import is_storable
+
+
+class JobFilters(BaseModel):
+    q: str = Field("", max_length=200)
+    source_id: list[int] = []
+    # "none" selects Jobs without an Application Status.
+    application_status: list[ApplicationStatus | Literal["none"]] = []
+    eligibility: list[Literal["eligible", "ineligible", "triage_rejected", "pending"]] = []
+    min_match_score: int | None = Field(None, ge=0, le=100)
+    outdated: bool = False
+    closed: Literal["open", "closed", "all"] = "open"
+    posted_within_days: int | None = Field(None, ge=1, le=3650)
+    found_within_days: int | None = Field(None, ge=1, le=3650)
+    sort: Literal["found", "match", "posted", "company", "title"] = "found"
+    limit: int = Field(50, ge=1, le=200)
+    offset: int = Field(0, ge=0, le=1_000_000)
+
+    @field_validator("q")
+    @classmethod
+    def _searchable(cls, q: str) -> str:
+        if not is_storable(q):
+            raise ValueError("contains characters that can't be searched")
+        return q
