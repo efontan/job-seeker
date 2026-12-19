@@ -93,7 +93,7 @@ _Avoid_: Stale score
 ### Spending
 
 **Model Call**:
-One call to an LLM or decision model, recorded with its cost. Until the cost is known it counts as the most it could be.
+One call to an LLM or decision model, recorded with its cost. Until the cost is confirmed it counts as the most it could be.
 _Avoid_: Request, completion
 
 **Spend Cap**:
@@ -115,6 +115,10 @@ A way for the owner to talk to the Agent: the dashboard chat, the Telegram group
 _Avoid_: Interface, frontend, integration
 
 ### Notification
+
+**Match**:
+An Eligible Job whose Match Score reaches the current Notification Threshold, whether or not it was notified.
+_Avoid_: Hit, good job
 
 **Match Notification**:
 The single Telegram message announcing a Job, sent the first time its Match Score reaches the Notification Threshold. A Job is not notified twice, except when it is unknown whether Telegram got the message: then it is sent again. Jobs that already have an Application Status are not notified.

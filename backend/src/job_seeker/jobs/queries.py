@@ -188,13 +188,24 @@ async def read_job(conn: Connection, job_id: int, now: datetime) -> dict[str, An
 async def set_application_status(
     conn: Connection, job_ids: list[int], status: ApplicationStatus | None
 ) -> int:
-    """Returns how many Jobs there were to change."""
-    result = await execute(
+    """Set it and record when it changed. Returns how many of these Jobs exist."""
+    jobs = await fetch_one(
         conn,
-        "UPDATE jobs SET application_status = :status WHERE id = ANY(:job_ids)",
+        """
+        WITH before AS (
+            SELECT id, application_status FROM jobs WHERE id = ANY(:job_ids) FOR UPDATE
+        ), updated AS (
+            UPDATE jobs j SET application_status = :status FROM before b WHERE j.id = b.id
+        ), recorded AS (
+            INSERT INTO application_status_changes (job_id, status)
+            SELECT id, :status FROM before
+            WHERE application_status IS DISTINCT FROM CAST(:status AS varchar)
+        )
+        SELECT count(*) AS found FROM before
+        """,
         {"status": status, "job_ids": job_ids},
     )
-    return result.rowcount
+    return jobs["found"]
 
 
 async def lock_new_jobs(conn: Connection) -> None:

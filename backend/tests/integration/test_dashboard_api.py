@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from job_seeker.api.app import create_app
 from job_seeker.config import Settings
-from job_seeker.db import execute, fetch_one
+from job_seeker.db import execute, fetch_all, fetch_one
 from job_seeker.worker.__main__ import tick
 from tests.conftest import serve
 
@@ -163,6 +163,25 @@ async def test_bulk_application_status_change(client, jobs) -> None:
 
     assert (await change([jobs["SRE"]], "ghosted")).status_code == 422
     assert (await statuses())["SRE"] == "applied"
+
+
+async def test_every_application_status_change_is_recorded_once(client, jobs, db) -> None:
+    async def change(titles: list[str], status: str | None) -> None:
+        ids = [jobs[title] for title in titles]
+        body = {"job_ids": ids, "application_status": status}
+        await client.post("/api/jobs/application-status", json=body)
+
+    await change(["Backend Engineer", "Frontend Engineer"], "saved")  # the second one was already
+    await change(["Backend Engineer"], "applied")
+    await change(["Backend Engineer"], None)
+    await change(["Backend Engineer"], None)
+
+    async with db.begin() as conn:
+        changes = await fetch_all(conn, "SELECT * FROM application_status_changes ORDER BY id")
+    assert [(change["job_id"], change["status"]) for change in changes] == [
+        (jobs["Backend Engineer"], status) for status in ("saved", "applied", None)
+    ]
+    assert all(change["changed_at"] for change in changes)
 
 
 async def test_source_health_comes_from_the_last_run_that_fetched_it(client, jobs, db) -> None:

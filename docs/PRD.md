@@ -110,12 +110,18 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 - **Companies:** knowledge base list and Company page with research report and its Jobs; multi-select research.
 - **Profile:** chat, editable form, Profile Version history, Re-evaluate buttons (recent and older Jobs).
 - **Sources:** list with health, enable/disable, add Company Board by URL, "Run now", Collection Run history.
+- **Stats:** what the app spends and what comes of it, over the last 7, 30 (default) or 90 days or all time, in Argentina time, each main number with its change from the previous period.
+  - **Spending:** confirmed cost, and apart from it the most that unconfirmed calls could add; cost per day by operation, against the Spend Cap; calls, tokens and cost by operation and model; average cost per evaluated Job and per Match.
+  - **Funnel:** how far the Jobs first seen in the period have got (collected, triaged, evaluated, Match, notified, applied), and why the others stopped (skipped, rejected by Triage, Ineligible, still waiting). A Job counts once however often it is re-evaluated, and as applied once it was ever Applied, Interviewing or Offer. Jobs processed per day, re-evaluations included, is a separate number.
+  - **Sources:** Jobs, Matches and applications of each Source, and Jobs found only there. A Job on several Sources counts for each.
+  - **Match Score:** what the owner did (saved, applied, dismissed, nothing) with the Jobs in each range of scores, to tell whether the Notification Threshold is right.
+  - **Health:** the current state, whatever the period: Jobs waiting and for how long, assessments that keep failing and why, whether the Spend Cap paused the work, Telegram messages not sent yet, and the last Collection Run.
 - **Settings** (modal opened from the header): time of the daily Collection Run, Notification Threshold, daily Spend Cap, daily limit of Evaluations, Minimum Seniority, Triage thresholds, model ids.
 - **Manual Job** form reachable from the Jobs page.
 
 ### 4.10 Cost control
 
-- Every LLM and decision-model call records its cost.
+- Every LLM and decision-model call records its tokens, its cost, whether the cost is confirmed, and the Job it was about, if any.
 - A configurable daily spend cap pauses Triage, Evaluation and Company Research when reached, resumes the next day, and posts a warning to Telegram. Pending Jobs wait in a queue; nothing is lost.
 
 ## 5. Non-functional requirements
@@ -140,7 +146,7 @@ Mobile-friendly web app, served on the LAN and Tailscale.
 - Voice Channel.
 - Applying to Jobs automatically, cover-letter generation.
 - Multi-user support, authentication, public exposure.
-- Stats/analytics page.
+- Stats by Telegram or through the Agent, exporting them, and checking them against OpenRouter's invoice.
 
 ## 7. Risks and open questions
 

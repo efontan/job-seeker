@@ -110,7 +110,9 @@ class AssessmentService:
         }
 
     async def _assess(self, item: dict[str, Any], version_id: int, profile: Profile) -> None:
-        job = JobContent(item["title"], item["company"], item["location"], item["description"])
+        job = JobContent(
+            item["title"], item["company"], item["location"], item["description"], item["job_id"]
+        )
         try:
             if item["step"] == "triage":
                 probabilities, model = await self._agent.triage(job, profile)

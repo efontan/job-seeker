@@ -69,7 +69,9 @@ class SpendLedger:
         spent = await queries.spent_since(conn, starts)
         return Spending(spent, cap, starts + timedelta(days=1))
 
-    async def reserve(self, *, operation: str, model: str, max_cost_usd: Decimal) -> int:
+    async def reserve(
+        self, *, operation: str, model: str, max_cost_usd: Decimal, job_id: int | None = None
+    ) -> int:
         """Count a call at the most it can cost, before making it. Returns its id, to settle
         or release it. Raises SpendCapReached when it does not fit under the cap."""
         async with self._db.begin() as conn:
@@ -77,13 +79,26 @@ class SpendLedger:
             if spending.paused or spending.today_usd + max_cost_usd > spending.cap_usd:
                 raise SpendCapReached(spending, max_cost_usd)
             return await queries.add_call(
-                conn, operation=operation, model=model, cost_usd=max_cost_usd, now=self._clock()
+                conn,
+                operation=operation,
+                model=model,
+                cost_usd=max_cost_usd,
+                job_id=job_id,
+                now=self._clock(),
             )
 
     async def settle(
-        self, call_id: int, *, input_tokens: int, output_tokens: int, cost_usd: Decimal | None
+        self,
+        call_id: int,
+        *,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: Decimal | None,
+        cached_tokens: int = 0,
+        reasoning_tokens: int = 0,
     ) -> None:
-        """Record what an answered call really cost. An unknown cost keeps the reservation."""
+        """Record what an answered call really cost. An unknown cost keeps the reservation.
+        Cached tokens are part of the input, and reasoning tokens of the output."""
         if cost_usd is None:
             logger.warning("model call %s reported no cost; counting the most possible", call_id)
         async with self._db.begin() as conn:
@@ -93,6 +108,8 @@ class SpendLedger:
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 cost_usd=cost_usd,
+                cached_tokens=cached_tokens,
+                reasoning_tokens=reasoning_tokens,
             )
 
     async def release(self, call_id: int) -> None:

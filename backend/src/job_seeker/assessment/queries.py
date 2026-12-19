@@ -192,15 +192,23 @@ async def save_triage(
     await execute(
         conn,
         """
-        INSERT INTO triages (job_id, profile_version_id, model,
-                             profession, eligibility, company_origin, match)
-        VALUES (:job_id, :version_id, :model,
-                :profession, :eligibility, :company_origin, :match)
-        ON CONFLICT (job_id) DO UPDATE
-        SET profile_version_id = excluded.profile_version_id, model = excluded.model,
-            profession = excluded.profession, eligibility = excluded.eligibility,
-            company_origin = excluded.company_origin, match = excluded.match,
-            created_at = excluded.created_at
+        WITH latest AS (
+            INSERT INTO triages (job_id, profile_version_id, model,
+                                 profession, eligibility, company_origin, match)
+            VALUES (:job_id, :version_id, :model,
+                    :profession, :eligibility, :company_origin, :match)
+            ON CONFLICT (job_id) DO UPDATE
+            SET profile_version_id = excluded.profile_version_id, model = excluded.model,
+                profession = excluded.profession, eligibility = excluded.eligibility,
+                company_origin = excluded.company_origin, match = excluded.match,
+                created_at = excluded.created_at
+            RETURNING *
+        )
+        INSERT INTO triage_history (job_id, profile_version_id, model, profession, eligibility,
+                                    company_origin, match, created_at)
+        SELECT job_id, profile_version_id, model, profession, eligibility,
+               company_origin, match, created_at
+        FROM latest
         """,
         {
             "job_id": job_id,
@@ -239,15 +247,23 @@ async def save_evaluation(
     await execute(
         conn,
         """
-        INSERT INTO evaluations (job_id, profile_version_id, model, eligible,
-                                 origin_unknown, match_score, rationale, facts)
-        VALUES (:job_id, :version_id, :model, :eligible,
-                :origin_unknown, :match_score, :rationale, :facts)
-        ON CONFLICT (job_id) DO UPDATE
-        SET profile_version_id = excluded.profile_version_id, model = excluded.model,
-            eligible = excluded.eligible, origin_unknown = excluded.origin_unknown,
-            match_score = excluded.match_score, rationale = excluded.rationale,
-            facts = excluded.facts, created_at = excluded.created_at
+        WITH latest AS (
+            INSERT INTO evaluations (job_id, profile_version_id, model, eligible,
+                                     origin_unknown, match_score, rationale, facts)
+            VALUES (:job_id, :version_id, :model, :eligible,
+                    :origin_unknown, :match_score, :rationale, :facts)
+            ON CONFLICT (job_id) DO UPDATE
+            SET profile_version_id = excluded.profile_version_id, model = excluded.model,
+                eligible = excluded.eligible, origin_unknown = excluded.origin_unknown,
+                match_score = excluded.match_score, rationale = excluded.rationale,
+                facts = excluded.facts, created_at = excluded.created_at
+            RETURNING *
+        )
+        INSERT INTO evaluation_history (job_id, profile_version_id, model, eligible,
+                                        origin_unknown, match_score, rationale, facts, created_at)
+        SELECT job_id, profile_version_id, model, eligible,
+               origin_unknown, match_score, rationale, facts, created_at
+        FROM latest
         """,
         {
             "job_id": job_id,

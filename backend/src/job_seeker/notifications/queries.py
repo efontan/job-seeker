@@ -5,6 +5,7 @@ from typing import Any
 
 from job_seeker.application_status import ApplicationStatus
 from job_seeker.db import Connection, execute, fetch_one
+from job_seeker.jobs.queries import set_application_status
 
 # Jobs (as j) that are still news to the owner.
 UNDECIDED = "j.closed_at IS NULL AND j.application_status IS NULL"
@@ -78,13 +79,12 @@ async def save_or_dismiss(conn: Connection, job_id: int, status: ApplicationStat
     Application Status it ends up with, or None if there is no such Job."""
     job = await fetch_one(
         conn,
-        """
-        UPDATE jobs SET application_status =
-            CASE WHEN coalesce(application_status, 'saved') IN ('saved', 'dismissed')
-                 THEN :status ELSE application_status END
-        WHERE id = CAST(:job_id AS bigint)
-        RETURNING application_status
-        """,
-        {"job_id": job_id, "status": status},
+        "SELECT application_status FROM jobs WHERE id = CAST(:job_id AS bigint) FOR UPDATE",
+        {"job_id": job_id},
     )
-    return job and job["application_status"]
+    if job is None:
+        return None
+    if job["application_status"] not in (None, "saved", "dismissed"):
+        return job["application_status"]
+    await set_application_status(conn, [job_id], status)
+    return status

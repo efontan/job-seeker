@@ -15,6 +15,22 @@ CREATE TABLE public.alembic_version (
     version_num character varying(32) NOT NULL
 );
 
+CREATE TABLE public.application_status_changes (
+    id bigint NOT NULL,
+    job_id integer NOT NULL,
+    status character varying(20),
+    changed_at timestamp with time zone DEFAULT now()
+);
+
+CREATE SEQUENCE public.application_status_changes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.application_status_changes_id_seq OWNED BY public.application_status_changes.id;
+
 CREATE TABLE public.collection_runs (
     id integer NOT NULL,
     trigger character varying(20) NOT NULL,
@@ -51,6 +67,28 @@ CREATE SEQUENCE public.companies_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.companies_id_seq OWNED BY public.companies.id;
+
+CREATE TABLE public.evaluation_history (
+    id bigint NOT NULL,
+    job_id integer NOT NULL,
+    profile_version_id integer NOT NULL,
+    model character varying(200) NOT NULL,
+    eligible boolean NOT NULL,
+    origin_unknown boolean NOT NULL,
+    match_score smallint NOT NULL,
+    rationale text NOT NULL,
+    facts jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL
+);
+
+CREATE SEQUENCE public.evaluation_history_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.evaluation_history_id_seq OWNED BY public.evaluation_history.id;
 
 CREATE TABLE public.evaluations (
     job_id integer NOT NULL,
@@ -149,7 +187,11 @@ CREATE TABLE public.model_calls (
     input_tokens integer,
     output_tokens integer,
     cost_usd numeric(14,8) NOT NULL,
-    created_at timestamp with time zone NOT NULL
+    created_at timestamp with time zone NOT NULL,
+    job_id integer,
+    cached_tokens integer,
+    reasoning_tokens integer,
+    cost_confirmed boolean DEFAULT false NOT NULL
 );
 
 CREATE SEQUENCE public.model_calls_id_seq
@@ -227,6 +269,27 @@ CREATE SEQUENCE public.sources_id_seq
 
 ALTER SEQUENCE public.sources_id_seq OWNED BY public.sources.id;
 
+CREATE TABLE public.triage_history (
+    id bigint NOT NULL,
+    job_id integer NOT NULL,
+    profile_version_id integer NOT NULL,
+    model character varying(200) NOT NULL,
+    profession real NOT NULL,
+    eligibility real NOT NULL,
+    company_origin real NOT NULL,
+    match real NOT NULL,
+    created_at timestamp with time zone NOT NULL
+);
+
+CREATE SEQUENCE public.triage_history_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.triage_history_id_seq OWNED BY public.triage_history.id;
+
 CREATE TABLE public.triages (
     job_id integer NOT NULL,
     profile_version_id integer NOT NULL,
@@ -255,9 +318,13 @@ CREATE VIEW public.triage_outcomes AS
    FROM (public.triages t
      CROSS JOIN public.settings s);
 
+ALTER TABLE ONLY public.application_status_changes ALTER COLUMN id SET DEFAULT nextval('public.application_status_changes_id_seq'::regclass);
+
 ALTER TABLE ONLY public.collection_runs ALTER COLUMN id SET DEFAULT nextval('public.collection_runs_id_seq'::regclass);
 
 ALTER TABLE ONLY public.companies ALTER COLUMN id SET DEFAULT nextval('public.companies_id_seq'::regclass);
+
+ALTER TABLE ONLY public.evaluation_history ALTER COLUMN id SET DEFAULT nextval('public.evaluation_history_id_seq'::regclass);
 
 ALTER TABLE ONLY public.events ALTER COLUMN id SET DEFAULT nextval('public.events_id_seq'::regclass);
 
@@ -271,8 +338,13 @@ ALTER TABLE ONLY public.profile_versions ALTER COLUMN id SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.sources ALTER COLUMN id SET DEFAULT nextval('public.sources_id_seq'::regclass);
 
+ALTER TABLE ONLY public.triage_history ALTER COLUMN id SET DEFAULT nextval('public.triage_history_id_seq'::regclass);
+
 ALTER TABLE ONLY public.alembic_version
     ADD CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num);
+
+ALTER TABLE ONLY public.application_status_changes
+    ADD CONSTRAINT application_status_changes_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.collection_runs
     ADD CONSTRAINT collection_runs_pkey PRIMARY KEY (id);
@@ -282,6 +354,9 @@ ALTER TABLE ONLY public.companies
 
 ALTER TABLE ONLY public.companies
     ADD CONSTRAINT companies_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.evaluation_history
+    ADD CONSTRAINT evaluation_history_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.evaluations
     ADD CONSTRAINT evaluations_pkey PRIMARY KEY (job_id);
@@ -325,12 +400,24 @@ ALTER TABLE ONLY public.sources
 ALTER TABLE ONLY public.sources
     ADD CONSTRAINT sources_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.triage_history
+    ADD CONSTRAINT triage_history_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.triages
     ADD CONSTRAINT triages_pkey PRIMARY KEY (job_id);
 
 CREATE INDEX ix_listings_job_id ON public.listings USING btree (job_id);
 
 CREATE INDEX ix_model_calls_created_at ON public.model_calls USING btree (created_at);
+
+ALTER TABLE ONLY public.application_status_changes
+    ADD CONSTRAINT application_status_changes_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.evaluation_history
+    ADD CONSTRAINT evaluation_history_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.evaluation_history
+    ADD CONSTRAINT evaluation_history_profile_version_id_fkey FOREIGN KEY (profile_version_id) REFERENCES public.profile_versions(id);
 
 ALTER TABLE ONLY public.evaluations
     ADD CONSTRAINT evaluations_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
@@ -350,8 +437,17 @@ ALTER TABLE ONLY public.listings
 ALTER TABLE ONLY public.match_notifications
     ADD CONSTRAINT match_notifications_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
 
+ALTER TABLE ONLY public.model_calls
+    ADD CONSTRAINT model_calls_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
 ALTER TABLE ONLY public.pending_assessments
     ADD CONSTRAINT pending_assessments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.triage_history
+    ADD CONSTRAINT triage_history_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);
+
+ALTER TABLE ONLY public.triage_history
+    ADD CONSTRAINT triage_history_profile_version_id_fkey FOREIGN KEY (profile_version_id) REFERENCES public.profile_versions(id);
 
 ALTER TABLE ONLY public.triages
     ADD CONSTRAINT triages_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id);

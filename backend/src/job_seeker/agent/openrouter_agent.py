@@ -134,12 +134,19 @@ class OpenRouterAgent:
 
     async def triage(self, job: JobContent, profile: Profile) -> tuple[TriageProbabilities, str]:
         prompt = f"{_triage_profile(profile)}\n\n{_job_text(job)}"
-        return await self._run("triage", TRIAGE, prompt, TriageProbabilities, decision=True)
+        return await self._run(
+            "triage", TRIAGE, prompt, TriageProbabilities, decision=True, job_id=job.id
+        )
 
     async def evaluate(self, job: JobContent, profile: Profile) -> tuple[Evaluation, str]:
         prompt = f"Profile:\n{profile.model_dump_json()}\n\n{_job_text(job)}"
         return await self._run(
-            EVALUATION_CALL, EVALUATE, prompt, Evaluation, max_tokens=MAX_EVALUATION_TOKENS
+            EVALUATION_CALL,
+            EVALUATE,
+            prompt,
+            Evaluation,
+            max_tokens=MAX_EVALUATION_TOKENS,
+            job_id=job.id,
         )
 
     async def read_job_heading(self, text: str) -> JobHeading:
@@ -156,6 +163,7 @@ class OpenRouterAgent:
         *,
         decision: bool = False,
         max_tokens: int = MAX_OUTPUT_TOKENS,
+        job_id: int | None = None,
     ) -> tuple[Output, str]:
         """The model's answer and the model's id. `decision` uses the Triage model. An answer
         that does not fit in `max_tokens` is asked for once more, without reasoning."""
@@ -184,7 +192,7 @@ class OpenRouterAgent:
             )
         )
         agent = PydanticAgent(
-            MeteredModel(model, self._ledger, operation, limit, max_tokens),
+            MeteredModel(model, self._ledger, operation, limit, max_tokens, job_id),
             output_type=output_type,
             instructions=instructions,
             model_settings=settings,
